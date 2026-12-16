@@ -632,6 +632,7 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 .nav-btn[data-nav="shop"]{ color: var(--nav-ic-shop, var(--dark-soft)); }
 .nav-btn[data-nav="cart"]{ color: var(--nav-ic-cart, var(--dark-soft)); }
 .nav-btn[data-nav="track"]{ color: var(--nav-ic-track, var(--dark-soft)); }
+.nav-btn[data-nav="account"]{ color: var(--nav-ic-account, var(--dark-soft)); }
 .nav-btn::after { content: attr(title); position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%) translateY(-4px); background: var(--dark); color: #fff; font-size: 0.7rem; font-weight: 700; padding: 0.35rem 0.7rem; border-radius: 8px; white-space: nowrap; opacity: 0; pointer-events: none; transition: all 0.2s ease; box-shadow: 0 4px 12px rgba(0,0,0,0.2); z-index: 10; }
 .nav-btn:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
 .nav-btn:hover { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
@@ -1284,7 +1285,7 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
     </button>
     
     
-    <button class="nav-btn" id="clientNavBtn" onclick="showPage('client-login')" style="display:flex;align-items:center;justify-content:center" title="Mi Cuenta" aria-label="Mi Cuenta">
+    <button class="nav-btn" id="clientNavBtn" data-nav="account" onclick="showPage('client-login')" style="display:flex;align-items:center;justify-content:center" title="Mi Cuenta" aria-label="Mi Cuenta">
       <span id="clientNavAvatar" style="display:none;width:22px;height:22px;border-radius:50%;object-fit:cover;overflow:hidden;background:var(--accent);color:#fff;font-size:0.7rem;font-weight:800;align-items:center;justify-content:center;flex-shrink:0"></span>
       <span id="clientNavIcon" class="nav-emoji">👤</span>
       <span id="clientNavLabel" style="display:none">Mi Cuenta</span>
@@ -1719,7 +1720,7 @@ function getLabel(k){const d=LABEL_DEF[k];return Object.assign({c1:d[1],c2:d[2],
 function labelBg(v){return v.grad?`linear-gradient(135deg, ${v.c1}, ${v.c2})`:v.c1;}
 function labelFg(v){const l=c=>{const n=parseInt(c.slice(1),16);return .299*(n>>16)+.587*(n>>8&255)+.114*(n&255);};return (v.grad?(l(v.c1)+l(v.c2))/2:l(v.c1))>150?"#1f1300":"#ffffff";}
 function applyLabelColors(){const r=document.documentElement.style;Object.keys(LABEL_DEF).forEach(k=>{const v=getLabel(k);r.setProperty("--lb-"+k,labelBg(v));r.setProperty("--lb-"+k+"-t",labelFg(v));});}
-var NAV_ICON_KEYS=["shop","cart","track"];
+var NAV_ICON_KEYS=["shop","cart","track","account"];
 function applyNavIconColors(){
   const c=storeSettings.navIconColors||{}, r=document.documentElement.style;
   NAV_ICON_KEYS.forEach(k=>{ if(c[k]) r.setProperty("--nav-ic-"+k,c[k]); else r.removeProperty("--nav-ic-"+k); });
