@@ -2307,7 +2307,7 @@ function updateCheckoutTotal(){
   const threshold=storeSettings.freeShippingAt??300;
   const freeBadge=document.getElementById("freeShippingBadge"), shipDisplay=document.getElementById("shippingCostDisplay");
   const selectedPaymentRadio=document.querySelector("input[name=paymentMethod]:checked");
-  const isPickup=selectedPaymentRadio?.value==="pickup";
+  const isPickup=esRecogida(selectedPaymentRadio?.value);
   let shipping=0;
   if(isPickup){
     freeBadge.style.display="none";
@@ -2358,6 +2358,7 @@ function onBuyerMunChange(){
 function onBuyerAldeaChange(){
   const val=document.getElementById("buyerAldea")?.value||"";
   const aldeaBox=document.getElementById("buyerAldeaNewBox"); if(aldeaBox) aldeaBox.style.display = val==="__new__" ? "flex" : "none";
+  renderCheckoutPaymentMethods();
   updateCheckoutTotal();
 }
 function isValidWaOrGmail(v){
@@ -2411,10 +2412,11 @@ async function placeOrder(){
   if(!selectedPayment){toast("Selecciona un método de pago","error");return;}
   // Pickup store validation
   let pickupStore=null;
-  if(selectedPayment.key==="pickup"){
-    const stores=(storeSettings.pickupStores||[]).filter(s=>s.municipios&&s.municipios.some(key=>{const parts=key.split("|");return parts[0]===dept&&parts[1]===mun;}));
-    if(!stores.length){toast("No hay tienda disponible para este municipio","error");return;}
-    const pickupSel=document.getElementById("pickupStoreSelect");
+  const aldea=document.getElementById("buyerAldea")?.value||"";
+  if(esRecogida(selectedPayment.key)){
+    const stores=tiendasPara(selectedPayment.key,dept,mun,aldea);
+    if(!stores.length){toast("No hay tienda disponible para tu ubicación","error");return;}
+    const pickupSel=document.getElementById("pickupStoreSelect_"+selectedPayment.key);
     const storeId=pickupSel?pickupSel.value:stores[0].id;
     pickupStore=stores.find(s=>s.id===storeId)||stores[0];
   }
@@ -2438,7 +2440,7 @@ async function placeOrder(){
     let msg="Nuevo Pedido #"+order.id+"\n"+name+" | "+contact+"\n"+dept+", "+mun+(address?" - "+address:"")+"\n";
     if(mayoreoMode&&mayoreoTipo&&mayoreoTipo!=="publico") msg+="Precio "+tipoLabel+"\n";
     msg+="Pago: "+selectedPayment.icon+" "+selectedPayment.label+"\n";
-    if(pickupStore) msg+="🏪 Tienda de recogida: "+pickupStore.nombre+" — "+pickupStore.direccion+"\n";
+    if(pickupStore) msg+=(selectedPayment.key==="pickup"?"🏬 Sucursal de recogida: ":"🏪 Tienda de recogida: ")+pickupStore.nombre+" — "+pickupStore.direccion+"\n";
     msg+="\nProductos:\n"; items.forEach(it=>{msg+="- "+it.name+" x"+it.qty+" = Q"+(it.price*it.qty).toFixed(2)+"\n";});
     msg+="\nSubtotal: Q"+subtotal.toFixed(2)+"\nEnvío: Q"+shipping.toFixed(2)+"\nTOTAL: Q"+total.toFixed(2);
     if(notes) msg+="\nNotas: "+notes;
@@ -3317,12 +3319,33 @@ function shareProduct(id, event) {
 }
 
 // ── MÉTODOS DE PAGO ──────────────────────────────────────────────
+// Formas de pago en las que el cliente pasa a recoger (tienda central y sucursales)
+function esRecogida(key){return key==="pickup"||key==="paystore";}
+function tiendaCubre(t,dept,mun,aldea){
+  if(t.alcance==="general") return true;
+  return (t.municipios||[]).some((key,i)=>{
+    const [d,m,a]=key.split("|");
+    if(t.alcance==="departamento") return d===dept;
+    if(d!==dept||m!==mun) return false;
+    return !(t.alcance==="lugar"&&i===0)||a===aldea;
+  });
+}
+function tiendasPara(key,dept,mun,aldea){
+  const lista=key==="paystore"?"centralStores":"pickupStores";
+  return (storeSettings[lista]||[]).filter(t=>tiendaCubre(t,dept,mun,aldea));
+}
+// Nombres fijos: paystore = tienda central, pickup = sucursales
+function pmNormalizar(pm){
+  if(pm&&pm.pickup){pm.pickup.label="Recoge en Sucursal";pm.pickup.icon="🏬";}
+  if(pm&&pm.paystore){pm.paystore.label="Recoger En Tienda";pm.paystore.icon="🏪";}
+  return pm;
+}
 function getPaymentMethods(){
-  return storeSettings.paymentMethods || {
+  return pmNormalizar(storeSettings.paymentMethods || {
     cod:{enabled:true,label:"Pago Contra Entrega",icon:"🚚",desc:""},
     transfer:{enabled:false,label:"Transferencia Bancaria",icon:"🏦",desc:""},
     deposit:{enabled:false,label:"Depósito Bancario",icon:"💵",desc:""}
-  };
+  });
 }
 function applyPaymentMethodsAdmin(){
   const pm=getPaymentMethods();
@@ -3355,42 +3378,43 @@ function renderCheckoutPaymentMethods(){
   if(!cont) return;
   const dept=document.getElementById("buyerDept")?.value||"";
   const mun=document.getElementById("buyerMun")?.value||"";
-  // Filter available methods: pickup only shows if there's a store for this municipality
+  const aldea=document.getElementById("buyerAldea")?.value||"";
+  const antes=document.querySelector("input[name=paymentMethod]:checked")?.value;
+  // Recoger solo aparece si hay una tienda (central o sucursal) que cubra la ubicación del cliente
   const active=Object.entries(pm).filter(([k,v])=>{
     if(!v.enabled) return false;
-    if(k==="pickup"){
-      const stores=storeSettings.pickupStores||[];
-      return stores.some(s=>s.municipios&&s.municipios.some(key=>{const parts=key.split("|");return parts[0]===dept&&parts[1]===mun;}));
-    }
+    if(esRecogida(k)) return tiendasPara(k,dept,mun,aldea).length>0;
     return true;
   });
   if(!active.length){
     cont.innerHTML="<p style='color:var(--text-muted);font-size:0.9rem'>No hay métodos de pago configurados. Contacta al vendedor.</p>";
     return;
   }
+  const elegido=active.some(([k])=>k===antes)?antes:active[0][0];
   cont.innerHTML=active.map(([k,v],i)=>{
     let extra="";
-    if(k==="pickup"){
-      const stores=(storeSettings.pickupStores||[]).filter(s=>s.municipios&&s.municipios.some(key=>{const parts=key.split("|");return parts[0]===dept&&parts[1]===mun;}));
+    if(esRecogida(k)){
+      const stores=tiendasPara(k,dept,mun,aldea);
+      const que=k==="pickup"?"sucursal":"tienda";
       if(stores.length>1){
-        extra="<div style='margin-top:0.8rem'><label style='font-size:0.85rem;font-weight:600;color:var(--dark);display:block;margin-bottom:0.4rem'>Selecciona la tienda de recogida:</label>"+
-          "<select id='pickupStoreSelect' onchange='updateCheckoutTotal()' style='width:100%;padding:0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:0.9rem;font-family:inherit'>"+
+        extra="<div style='margin-top:0.8rem'><label style='font-size:0.85rem;font-weight:600;color:var(--dark);display:block;margin-bottom:0.4rem'>Selecciona la "+que+" de recogida:</label>"+
+          "<select id='pickupStoreSelect_"+k+"' onchange='updateCheckoutTotal()' style='width:100%;padding:0.7rem;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:0.9rem;font-family:inherit'>"+
           stores.map(s=>"<option value='"+s.id+"'>"+s.nombre+" — "+s.direccion+"</option>").join("")+
           "</select></div>";
       } else if(stores.length===1){
         extra="<div style='margin-top:0.6rem;background:var(--green-soft);color:var(--green-soft-text);border-radius:var(--radius-sm);padding:0.7rem 0.9rem;font-size:0.88rem;font-weight:600'>📍 "+stores[0].nombre+"<br><span style='font-weight:400'>"+stores[0].direccion+"</span></div>"+
-          "<input type='hidden' id='pickupStoreSelect' value='"+stores[0].id+"'>";
+          "<input type='hidden' id='pickupStoreSelect_"+k+"' value='"+stores[0].id+"'>";
       }
     }
-    return "<label class='payment-option"+(i===0?" selected":"")+"' data-key='"+k+"' onclick=\"selectPaymentMethod('"+k+"')\">"+
-      "<input type='radio' name='paymentMethod' value='"+k+"'"+(i===0?" checked":"")+">"+
+    return "<label class='payment-option"+(k===elegido?" selected":"")+"' data-key='"+k+"' onclick=\"selectPaymentMethod('"+k+"')\">"+
+      "<input type='radio' name='paymentMethod' value='"+k+"'"+(k===elegido?" checked":"")+">"+
       "<div class='payment-option-label'>"+
         "<div class='payment-option-title'>"+v.icon+" "+v.label+"</div>"+
         (v.desc?"<div class='payment-option-desc'>"+v.desc.replace(/\n/g,"<br>")+"</div>":"")+
         extra+
       "</div></label>";
   }).join("");
-  if(active.length) showPaymentInfo(active[0][0]);
+  showPaymentInfo(elegido);
 }
 function selectPaymentMethod(key){
   document.querySelectorAll(".payment-option").forEach(el=>el.classList.toggle("selected",el.dataset.key===key));
