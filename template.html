@@ -11,6 +11,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script>
+// ── Vendedores: guarda el código del link ?v=CODIGO ──
+(function(){try{var v=new URLSearchParams(location.search).get("v");
+if(v){v=v.toUpperCase().replace(/[^A-Z0-9_-]/g,"").slice(0,20);if(v)localStorage.setItem("ds_seller",v);}}catch(e){}})();
+window.getSellerCode=function(){try{return localStorage.getItem("ds_seller")||null;}catch(e){return null;}};
+</script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, onValue, set, push, update, remove, get }
@@ -70,7 +76,7 @@ if (_fbAuth) {
     _fbAuthReady = !!user;
   });
 }
-// Ya no hay contraseña en el codigo: el administrador entra escribiendo su contraseña en el panel.
+// Ya no hay contraseña en el código: el administrador entra escribiendo su contraseña en el panel.
 async function _fbSignIn() { return _fbAuthReady; }
 async function _fbSignOut() {
   if (!_fbAuth) return;
@@ -118,7 +124,7 @@ window._fb = {
       err => { console.warn("Reseñas:", err.message); });
   },
   addReview: async (productKey, uid, review) => {
-    if (!fbReady) throw new Error("Sin conexion");
+    if (!fbReady) throw new Error("Sin conexión");
     await set(ref(db, "reviews/" + productKey + "/" + uid), review);
   },
   deleteReview: async (productKey, uid) => {
@@ -126,7 +132,7 @@ window._fb = {
     await remove(ref(db, "reviews/" + productKey + "/" + uid));
   },
 
-  // Escucha configuracion de tienda
+  // Escucha configuración de tienda
   watchSettings: (cb) => {
     if (!fbReady) return;
     onValue(ref(db, "settings"), snap => {
@@ -175,7 +181,7 @@ window._fb = {
     const { _key, ...data } = order;
     const newRef = push(ref(db, "orders"));
     await set(newRef, data);
-    // Seguimiento publico: solo estado y destino, sin datos personales
+    // Seguimiento público: solo estado y destino, sin datos personales
     try {
       await set(ref(db, "tracking/" + order.id), {
         id: order.id, date: order.date, status: order.status, total: order.total,
@@ -185,19 +191,31 @@ window._fb = {
         trackingGuia: "", trackingNote: "", trackingUrl: ""
       });
     } catch (e) { console.warn("tracking:", e.message); }
+    // Copia para el vendedor (solo lo necesario, sin teléfono ni dirección)
+    if (order.sellerCode) {
+      try {
+        await set(ref(db, "sellerOrders/" + order.sellerCode + "/" + newRef.key), {
+          id: order.id, date: order.date, status: order.status, subtotal: order.subtotal || 0, total: order.total,
+          customer: { name: (order.customer && order.customer.name) || "", dept: (order.customer && order.customer.dept) || "", mun: (order.customer && order.customer.mun) || "" },
+          items: (order.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+          trackingGuia: "", trackingNote: ""
+        });
+      } catch (e) { console.warn("vendedor:", e.message); }
+    }
     // Copia del pedido en la cuenta del cliente
     if (order.customerUid) {
       try { await set(ref(db, "customers/" + order.customerUid + "/orders/" + newRef.key), data); } catch (e) { console.warn("cliente:", e.message); }
     }
     return newRef.key;
   },
-  // Eliminar/cancelar un pedido: devuelve los productos al inventario y el numero de pedido
+  // Eliminar/cancelar un pedido: devuelve los productos al inventario y el número de pedido
   cancelOrder: async (o) => {
     if (!fbReady || !o || !o._key) throw new Error("Pedido no encontrado");
     const up = {};
     up["orders/" + o._key] = null;
     up["tracking/" + o.id] = null;
     if (o.customerUid) up["customers/" + o.customerUid + "/orders/" + o._key] = null;
+    if (o.sellerCode) up["sellerOrders/" + o.sellerCode + "/" + o._key] = null;
     const newStock = {};
     if (o.restore !== false) {
       const back = {};
@@ -222,7 +240,7 @@ window._fb = {
     if (customerUid) up["customers/" + customerUid + "/orders/" + orderKey + "/comprobante"] = url;
     await update(ref(db), up);
   },
-  // Numero de pedido consecutivo (cada cliente toma el siguiente numero)
+  // Número de pedido consecutivo (cada cliente toma el siguiente número)
   reserveOrderId: async () => {
     if (!fbReady) return null;
     const r = ref(db, "meta/orderCounter");
@@ -230,7 +248,7 @@ window._fb = {
       const snap = await get(r);
       const cur = snap.val();
       if (typeof cur !== "number") return null;
-      try { await set(r, cur + 1); return cur + 1; } catch (e) { /* otro cliente tomo ese numero: reintentar */ }
+      try { await set(r, cur + 1); return cur + 1; } catch (e) { /* otro cliente tomó ese número: reintentar */ }
     }
     return null;
   },
@@ -241,13 +259,13 @@ window._fb = {
     Object.entries(map).forEach(([k, v]) => { up["products/" + k + "/stock"] = v; });
     await update(ref(db), up);
   },
-  // Consultar el seguimiento publico de un pedido por su numero
+  // Consultar el seguimiento público de un pedido por su número
   getTracking: async (id) => {
     if (!fbReady) return null;
     const snap = await get(ref(db, "tracking/" + id));
     return snap.val();
   },
-  // Administrador: sincroniza seguimiento publico, cuentas de clientes y contador de pedidos
+  // Administrador: sincroniza seguimiento público, cuentas de clientes y contador de pedidos
   syncOrderMirrors: async (arr) => {
     if (!fbReady) return;
     const up = {};
@@ -262,6 +280,14 @@ window._fb = {
         trackingGuia: o.trackingGuia || "", trackingNote: o.trackingNote || "", trackingUrl: o.trackingUrl || ""
       };
       if (o.customerUid) { const { _key, ...d } = o; up["customers/" + o.customerUid + "/orders/" + o._key] = d; }
+      if (o.sellerCode) {
+        up["sellerOrders/" + o.sellerCode + "/" + o._key] = {
+          id: o.id, date: o.date, status: o.status, subtotal: o.subtotal || 0, total: o.total,
+          customer: { name: (o.customer && o.customer.name) || "", dept: (o.customer && o.customer.dept) || "", mun: (o.customer && o.customer.mun) || "" },
+          items: (o.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+          trackingGuia: o.trackingGuia || "", trackingNote: o.trackingNote || ""
+        };
+      }
     });
     const cs = await get(ref(db, "meta/orderCounter"));
     const cur = cs.val();
@@ -270,13 +296,14 @@ window._fb = {
     await update(ref(db), up);
   },
 
-  // Actualizar estado de pedido (status + nota + guia)
+  // Actualizar estado de pedido (status + nota + guía)
   updateOrderStatus: async (key, status, o) => {
     if (!fbReady || !key) return;
     const up = {};
     up["orders/" + key + "/status"] = status;
     if (o && o.id) up["tracking/" + o.id + "/status"] = status;
     if (o && o.customerUid) up["customers/" + o.customerUid + "/orders/" + key + "/status"] = status;
+    if (o && o.sellerCode) up["sellerOrders/" + o.sellerCode + "/" + key + "/status"] = status;
     await update(ref(db), up);
   },
   updateOrderTracking: async (key, data, o) => {
@@ -286,11 +313,12 @@ window._fb = {
       up["orders/" + key + "/" + k] = v;
       if (o && o.id) up["tracking/" + o.id + "/" + k] = v;
       if (o && o.customerUid) up["customers/" + o.customerUid + "/orders/" + key + "/" + k] = v;
+      if (o && o.sellerCode && k !== "trackingUrl") up["sellerOrders/" + o.sellerCode + "/" + key + "/" + k] = v;
     });
     await update(ref(db), up);
   },
 
-  // Guardar configuracion
+  // Guardar configuración
   saveSettings: async (settings) => {
     if (!fbReady) return;
     await set(ref(db, "settings"), settings);
@@ -507,12 +535,12 @@ if (_fbAuth) {
   });
 }
 
-// ── Disparar init cuando Firebase este listo ──────────────────
+// ── Disparar init cuando Firebase esté listo ──────────────────
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("loadingOverlay").classList.add("show");
   if (fbReady) {
     // Cargar datos iniciales desde Firebase antes de arrancar
-    // Solo cargamos nodos publicos al inicio (products, settings, geodata)
+    // Solo cargamos nodos públicos al inicio (products, settings, geodata)
     // orders requiere auth — se carga aparte cuando el admin entra al panel
     Promise.all([
       get(ref(db, "products")),
@@ -554,7 +582,7 @@ setInterval(() => {
   if (!fbReady) return;
   const lbl = document.getElementById("syncLabel");
   if (!lbl || lbl.textContent === "online") return;
-  // Reintentar Firebase Auth si el admin esta logueado
+  // Reintentar Firebase Auth si el admin está logueado
   if(typeof loggedIn!=="undefined" && loggedIn && typeof _fbSignIn==="function"){
     _fbSignIn().catch(()=>{});
   }
@@ -598,10 +626,10 @@ setInterval(() => {
   --green: #2e7d32;
   --green-soft: color-mix(in srgb, var(--accent) 18%, white);
   --green-soft-text: color-mix(in srgb, var(--accent) 65%, black);
-  --red: #c62828;
-  --red-soft: #ffebee;
-  --orange: #e65100;
-  --orange-soft: #fff3e0;
+  --red: #ef4444;
+  --red-soft: #fee2e2;
+  --orange: #f59e0b;
+  --orange-soft: #fef3c7;
   --radius-sm: 8px;
   --radius-md: 14px;
   --radius-lg: 20px;
@@ -754,7 +782,7 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
   transform: translateX(-50%) translateY(0);
 }
 
-/* ── Pagina Detalle Producto ── */
+/* ── Página Detalle Producto ── */
 #page-product { display:none; min-height:100vh; background:var(--bg); animation:fadeIn 0.2s ease; }
 #page-product.active { display:block; }
 .pd-back-bar { display:flex; align-items:center; gap:0.7rem; padding:1rem 1.2rem; background:var(--surface); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:10; }
@@ -771,7 +799,7 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 .pd-price2-old { font-size:1rem; color:var(--text-muted); text-decoration:line-through; margin-bottom:0.5rem; }
 .pd-avail { font-size:0.9rem; font-weight:700; margin-bottom:1.5rem; }
 .pd-desc2 { font-size:0.95rem; color:var(--text-muted); line-height:1.7; margin-bottom:1.5rem; }
-/* Galeria multiples imagenes */
+/* Galería múltiples imágenes */
 .pd-gallery-thumbs { display:flex; gap:0.6rem; padding:0.8rem 1.2rem; overflow-x:auto; scrollbar-width:none; background:var(--bg); border-bottom:1px solid var(--border); }
 .pd-gallery-thumbs::-webkit-scrollbar { display:none; }
 .pd-gallery-thumb { width:60px; height:60px; border-radius:var(--radius-sm); object-fit:cover; cursor:pointer; border:2px solid transparent; flex-shrink:0; transition:border-color 0.2s; }
@@ -931,6 +959,14 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 .settings-card { background: var(--surface); border-radius: var(--radius-lg); border: 1px solid var(--border); padding: 1.8rem; margin-bottom: 1.5rem; box-shadow: var(--shadow-sm); }
 .settings-card h4 { font-size: 1.2rem; font-weight: 800; margin-bottom: 1.5rem; color: var(--dark); }
 
+/* Neon toggle switch */
+.neon-switch { position: relative; display: inline-block; width: 48px; height: 26px; flex-shrink: 0; }
+.neon-switch input { opacity: 0; width: 0; height: 0; }
+.neon-switch .neon-slider { position: absolute; cursor: pointer; inset: 0; background: var(--border); border-radius: 100px; transition: 0.2s; }
+.neon-switch .neon-slider::before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.neon-switch input:checked + .neon-slider { background: var(--accent); }
+.neon-switch input:checked + .neon-slider::before { transform: translateX(22px); }
+
 /* Neon glow effect mode */
 .neon-mode .add-cart-btn, .neon-mode .btn-primary, .neon-mode .btn-save, .neon-mode .pd-fixed-bar .pd-btn-add, .neon-mode .checkout-btn {
   box-shadow: 0 0 10px var(--accent), 0 0 24px var(--accent2), var(--shadow-sm) !important;
@@ -988,7 +1024,7 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 .checkout-item-row:last-child { border-bottom: none; }
 
 /* =========================================
-   📱 OPTIMIZACION MOVIL (Smartphones)
+   📱 OPTIMIZACIÓN MÓVIL (Smartphones)
 ========================================= */
 @media(max-width: 768px) {
   /* Navbar */
@@ -1009,12 +1045,12 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
   .hero { border-radius: var(--radius-md); padding: 2.5rem 1.5rem; margin-top: 0.5rem; margin-bottom: 1.5rem; }
   .hero h1 { font-size: 1.8rem; }
   
-  /* Filtros - 100% de ancho para facil toque */
+  /* Filtros - 100% de ancho para fácil toque */
   .filters-bar { flex-direction: column; align-items: stretch; padding: 1rem; gap: 0.8rem; }
   .filters-bar input, .filters-bar select { width: 100%; min-width: 0; padding: 0.9rem; }
   #productCount { text-align: center; padding-top: 0.5rem; }
 
-  /* Grid de Productos: Forzar 2 columnas simetricas en celular */
+  /* Grid de Productos: Forzar 2 columnas simétricas en celular */
   .products-grid { grid-template-columns: repeat(2, 1fr); gap: 0.8rem; }
   .product-card { border-radius: var(--radius-md); }
   .product-info { padding: 0.8rem; }
@@ -1053,9 +1089,9 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
   .btn-save, .btn-cancel, .btn-primary { width: 100%; text-align: center; padding: 1rem; }
   
   /* Formularios */
-  .form-group input, .form-group select, .form-group textarea { padding: 0.9rem; font-size: 1rem; /* Evita zoom automatico en iOS */ }
+  .form-group input, .form-group select, .form-group textarea { padding: 0.9rem; font-size: 1rem; /* Evita zoom automático en iOS */ }
   
-  /* Ajuste de cotizacion en tabla */
+  /* Ajuste de cotización en tabla */
   .quote-table th, .quote-table td { padding: 0.5rem; font-size: 0.8rem; }
 }
 
@@ -1085,19 +1121,24 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 .social-login-btn svg { width: 22px; height: 22px; flex-shrink: 0; }
 .social-login-btn.google-btn:hover { border-color: #4285F4; }
 .social-login-btn.facebook-btn:hover { border-color: #1877F2; }
-/* FACEBOOK OCULTO hasta que Meta apruebe la verificacion. Para mostrarlo de nuevo, borra la linea de abajo. */
+/* FACEBOOK OCULTO hasta que Meta apruebe la verificación. Para mostrarlo de nuevo, borra la línea de abajo. */
 .social-login-btn.facebook-btn { display: none !important; }
-/* ═══ ACCESO DE CLIENTES: registrarse / iniciar sesion ═══ */
+/* ═══ ACCESO DE CLIENTES: registrarse / iniciar sesión ═══ */
 .auth-view .social-login-btn { margin-bottom: 0.7rem; }
 .auth-switch { text-align: center; font-size: 1rem; margin: 1.1rem 0; color: var(--text-muted); }
 .auth-switch a { color: var(--accent); font-weight: 800; cursor: pointer; margin-left: 0.3rem; }
 .auth-title { font-weight: 800; font-size: 1.15rem; text-align: center; margin: 0.4rem 0 1rem; }
 .auth-back { display: block; text-align: center; margin-top: 0.8rem; color: var(--accent); font-weight: 700; cursor: pointer; font-size: 0.9rem; }
 .auth-hint { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; }
+/* Campo de contraseña con ojo mostrar/ocultar */
+.pass-wrap { position: relative; display: block; }
+.pass-wrap input { width: 100%; box-sizing: border-box; padding-right: 3rem; }
+.pass-eye { position: absolute; top: 50%; right: 0.45rem; transform: translateY(-50%); background: none; border: none; padding: 0.4rem; cursor: pointer; color: var(--text-muted); display: flex; align-items: center; justify-content: center; line-height: 1; -webkit-tap-highlight-color: transparent; }
+.pass-eye:hover, .pass-eye:focus-visible { color: var(--accent); outline: none; }
 .danger-zone { margin-top: 2rem; padding-top: 1.2rem; border-top: 1px dashed rgba(220,38,38,0.4); }
 .danger-zone h4 { color: #dc2626; margin: 0 0 0.4rem; }
 .danger-zone p { font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin: 0 0 0.8rem; }
-/* IMAGENES DE PRODUCTO: las imagenes PNG transparentes se ven transparentes (sin fondo oscuro) */
+/* IMÁGENES DE PRODUCTO: las imágenes PNG transparentes se ven transparentes (sin fondo oscuro) */
 .product-img-wrap { background: transparent !important; }
 .product-img-wrap img { background: transparent !important; }
 .cart-item-img { background: transparent !important; }
@@ -1298,19 +1339,19 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
 </nav>
 
 <div class="page active" id="page-shop">
-  <h2 class="section-title">Catalogo de Productos</h2>
+  <h2 class="section-title">Catálogo de Productos</h2>
   <p class="section-sub">Encuentra lo que necesitas</p>
   <div class="filters-bar">
-    <input type="text" id="searchInput" placeholder="Buscar por nombre o codigo..." oninput="currentPage=1;renderShop()">
+    <input type="text" id="searchInput" placeholder="Buscar por nombre o código..." oninput="currentPage=1;renderShop()">
     <select id="filterCategory" onchange="currentPage=1;renderShop()">
-      <option value="">Todas las categorias</option>
+      <option value="">Todas las categorías</option>
     </select>
 
-    <!-- Vista: Publico / Mayoristas -->
+    <!-- Vista: Público / Mayoristas -->
     <div style="display:flex;flex-direction:column;gap:0.4rem;width:100%">
       <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap">
         <span style="font-size:0.8rem;font-weight:700;color:var(--text-muted);white-space:nowrap">Vista:</span>
-        <button id="shopBtnPublico" class="shop-price-btn active" onclick="setVistaShop('publico')">🛒 Publico</button>
+        <button id="shopBtnPublico" class="shop-price-btn active" onclick="setVistaShop('publico')">🛒 Público</button>
         <button id="shopBtnMayoristas" class="shop-price-btn" onclick="setVistaShop('mayoristas')">🏪 Mayoristas</button>
       </div>
       <div id="shopSubBtns" style="display:none;flex-wrap:wrap;gap:0.4rem;padding-left:3.2rem">
@@ -1337,7 +1378,7 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
 
 <div class="page" id="page-track">
   <h2 class="section-title">Rastrear Pedido</h2>
-  <p class="section-sub">Ingresa tu numero de pedido o contacto</p>
+  <p class="section-sub">Ingresa tu número de pedido o contacto</p>
   <div class="form-group" style="display:flex;gap:0.8rem;max-width:450px; flex-wrap: wrap;">
     <input type="text" id="trackInput" placeholder="Ej: 1001 o tu nombre" style="flex:1; min-width: 200px;" onkeydown="if(event.key==='Enter')doTrack()">
     <button class="btn btn-primary" style="flex-shrink: 0;" onclick="doTrack()">Buscar</button>
@@ -1392,14 +1433,14 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
         <button type="button" class="btn btn-ghost" style="white-space:nowrap" onclick="confirmNewAldea()">Agregar</button>
       </div>
     </div>
-    <div class="form-group"><label>Direccion (opcional)</label><input type="text" id="buyerAddress" placeholder="Calle, colonia, referencia..."></div>
+    <div class="form-group"><label>Dirección (opcional)</label><input type="text" id="buyerAddress" placeholder="Calle, colonia, referencia..."></div>
     <div class="form-group"><label>Notas (opcional)</label><textarea id="buyerNotes" placeholder="Instrucciones especiales..."></textarea></div>
     <div id="checkoutItemsDiv" class="checkout-items-summary"></div>
-    <div style="margin:1.2rem 0 0.5rem"><strong style="font-size:1rem;color:var(--dark)">💳 Metodo de Pago *</strong></div>
+    <div style="margin:1.2rem 0 0.5rem"><strong style="font-size:1rem;color:var(--dark)">💳 Método de Pago *</strong></div>
     <div class="payment-methods" id="checkoutPaymentMethods"></div>
     <div id="paymentInfoDisplay" class="payment-info-box"></div>
     <div id="shippingCostDisplay" style="font-size:0.95rem;font-weight:600;color:var(--text-muted);margin-bottom:0.8rem"></div>
-    <div id="freeShippingBadge" style="display:none;background:var(--green-soft);color:var(--green-soft-text);border-radius:var(--radius-sm);padding:0.8rem;font-size:0.95rem;font-weight:700;margin-bottom:1rem;text-align:center">¡Envio gratis en este pedido!</div>
+    <div id="freeShippingBadge" style="display:none;background:var(--green-soft);color:var(--green-soft-text);border-radius:var(--radius-sm);padding:0.8rem;font-size:0.95rem;font-weight:700;margin-bottom:1rem;text-align:center">¡Envío gratis en este pedido!</div>
     <div style="border-top:1px solid var(--border);margin:1.5rem 0 1rem;"></div>
     <div style="display:flex;justify-content:space-between;align-items:center; flex-wrap:wrap;"><strong>Total a pagar:</strong><span id="checkoutTotal" style="color:var(--dark);font-size:1.8rem;font-weight:800;font-family:'Crimson Pro'"></span></div>
     <div class="modal-footer"><button class="btn-cancel" onclick="document.getElementById('checkoutModal').classList.remove('open')">Cancelar</button><button class="btn-save" onclick="placeOrder()">Confirmar Pedido</button></div>
@@ -1462,7 +1503,7 @@ let storeSettings={name:"Libreria Y Curiosidades Eben-Ezer Temporada",desc:"Tu l
   paymentMethods:{
     cod:{enabled:true,label:"Pago Contra Entrega",icon:"🚚",desc:""},
     transfer:{enabled:false,label:"Transferencia Bancaria",icon:"🏦",desc:""},
-    deposit:{enabled:false,label:"Deposito Bancario",icon:"💵",desc:""},
+    deposit:{enabled:false,label:"Depósito Bancario",icon:"💵",desc:""},
     pickup:{enabled:false,label:"Recoge en Tienda",icon:"🏪",desc:""}
   },
   pickupStores:[],
@@ -1489,7 +1530,7 @@ let storeSettings={name:"Libreria Y Curiosidades Eben-Ezer Temporada",desc:"Tu l
 let mayoreoMode=false, mayoreoTipo="";
 // Tipos de precio: publico y mayoristas (con sub-tipos)
 const PRECIO_TIPOS={
-  publico:{label:"Publico",icon:"🛒"},
+  publico:{label:"Público",icon:"🛒"},
   mayoristas:{label:"Mayoristas",icon:"🏪"}
 };
 const MAYOREO_SUB_TIPOS={
@@ -1499,23 +1540,23 @@ const MAYOREO_SUB_TIPOS={
   fardo:{label:"FARDO",icon:"🎁"}
 };
 
-// Obtiene el precio del producto segun el tipo seleccionado
+// Obtiene el precio del producto según el tipo seleccionado
 function getPrecioProducto(p){
   if(!mayoreoMode||mayoreoTipo==="publico"||!mayoreoTipo){
     if(p.precio_oferta&&p.precio_oferta>0) return p.precio_oferta;
     return p.price;
   }
-  // Sub-precios especificos por tipo (si estan cargados)
+  // Sub-precios específicos por tipo (si están cargados)
   if(mayoreoTipo==="media_docena"&&parseFloat(p.precio_media_docena)>0) return parseFloat(p.precio_media_docena);
   if(mayoreoTipo==="docena"&&parseFloat(p.precio_docena)>0) return parseFloat(p.precio_docena);
   if(mayoreoTipo==="fardo"&&parseFloat(p.precio_fardo)>0) return parseFloat(p.precio_fardo);
   if(mayoreoTipo==="mayor"&&parseFloat(p.precio_mayor)>0) return parseFloat(p.precio_mayor);
-  // Si se eligio un tipo especifico (MAYOR, ½ DOC, DOC, FARDO) y el producto no tiene ese precio, se muestra 0
+  // Si se eligió un tipo específico (MAYOR, ½ DOC, DOC, FARDO) y el producto no tiene ese precio, se muestra 0
   if(["mayor","media_docena","docena","fardo"].indexOf(mayoreoTipo)!==-1) return 0;
   // Fallback: usar precio_mayoristas general si existe
   const precioEspecial=parseFloat(p.precio_mayoristas)||parseFloat(p.precio_uds)||0;
   if(precioEspecial>0) return precioEspecial;
-  // Si no hay ningun precio mayorista, devolver precio publico
+  // Si no hay ningún precio mayorista, devolver precio público
   return p.price;
 }
 // Indica si el producto tiene precio especial activo (para mostrar tachado)
@@ -1530,10 +1571,10 @@ function tieneEspecialActivo(p){
   return false;
 }
 
-// Precio automatico por cantidad (SOLO para el carrito de compras).
-// En modo Mayorista, cada producto usa el mejor precio disponible segun
+// Precio automático por cantidad (SOLO para el carrito de compras).
+// En modo Mayorista, cada producto usa el mejor precio disponible según
 // la cantidad que el cliente tenga en el carrito (½ Doc=6u, Doc=12u,
-// Fardo/Mayor=segun unidades configuradas en el producto).
+// Fardo/Mayor=según unidades configuradas en el producto).
 function getPrecioCarritoItem(p,qty){
   if(!mayoreoMode||mayoreoTipo==="publico"||!mayoreoTipo){
     if(p.precio_oferta&&p.precio_oferta>0) return{precio:p.precio_oferta,tipo:null};
@@ -1692,6 +1733,8 @@ function applyStoreSettings(){
   renderShippingZones();
   applyPaymentMethodsAdmin();
   applyTheme();
+  populateThemeInputs();
+  renderNeonPalettes();
 }
 
 // ── Apariencia / colores ───────────────────────────────────────
@@ -1705,15 +1748,88 @@ function hexToRgba(hex,alphaPercent){
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
+function onAlphaInput(rangeId,labelId){
+  const r=document.getElementById(rangeId), l=document.getElementById(labelId);
+  if(l) l.textContent=(r?r.value:100)+"%";
+}
 
+function setFieldTransparent(rangeId,labelId){
+  const r=document.getElementById(rangeId);
+  if(r){ r.value=0; onAlphaInput(rangeId,labelId); previewTheme(); }
+}
 
+function getCustomPalettes(){
+  return (storeSettings.theme && storeSettings.theme.customPalettes) || [];
+}
 
+function renderNeonPalettes(){
+  const row=document.getElementById("neonPaletteRow");
+  if(!row) return;
+  const customHtml=getCustomPalettes().map(p=>`
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:0.4rem;padding:0.3rem">
+      <button type="button" onclick="applyCustomPalette('${p.id}')" title="${p.label}" style="background:none;border:none;cursor:pointer;font-family:inherit;padding:0;display:flex;flex-direction:column;align-items:center;gap:0.4rem">
+        <span style="width:34px;height:34px;border-radius:50%;display:block;background:${p.swatch};box-shadow:0 0 10px ${p.swatch},0 0 2px rgba(0,0,0,0.3);border:2px solid #fff;outline:1px solid var(--border)"></span>
+        <span style="font-size:0.72rem;font-weight:600;color:var(--text-muted);max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.label}</span>
+      </button>
+      <button type="button" onclick="deleteCustomPalette('${p.id}')" title="Eliminar paleta"
+        style="position:absolute;top:-4px;right:-2px;width:18px;height:18px;border-radius:50%;background:var(--red);color:#fff;border:none;font-size:0.7rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center">×</button>
+    </div>
+  `).join("");
+  row.innerHTML=customHtml||"<span style=\"font-size:0.8rem;color:var(--text-muted)\">Aún no has guardado paletas.</span>";
+}
 
+function applyCustomPalette(id){
+  const p=getCustomPalettes().find(x=>x.id===id);
+  if(!p) return;
+  fillThemeInputsFrom(p.theme);
+  previewTheme();
+}
 
+function fillThemeInputsFrom(t){
+  const setv=(id,val)=>{const c=document.getElementById(id),h=document.getElementById(id+"Hex"); if(c)c.value=val; if(h)h.value=val;};
+  setv("themeBg",t.bg); setv("themeSurface",t.surface); setv("themeDark",t.dark);
+  setv("themeTextMuted",t.textMuted); setv("themeAccent",t.accent); setv("themeAccent2",t.accent2);
+  const setAlpha=(rangeId,labelId,val)=>{const r=document.getElementById(rangeId); if(r){r.value=val??100; onAlphaInput(rangeId,labelId);}};
+  setAlpha("themeBgAlpha","themeBgAlphaLabel",t.bgAlpha);
+  setAlpha("themeSurfaceAlpha","themeSurfaceAlphaLabel",t.surfaceAlpha);
+  setAlpha("themeDarkAlpha","themeDarkAlphaLabel",t.darkAlpha);
+  setAlpha("themeTextMutedAlpha","themeTextMutedAlphaLabel",t.textMutedAlpha);
+  setAlpha("themeAccentAlpha","themeAccentAlphaLabel",t.accentAlpha);
+  setAlpha("themeAccent2Alpha","themeAccent2AlphaLabel",t.accent2Alpha);
+  const neonChk=document.getElementById("themeNeonEnabled");
+  if(neonChk) neonChk.checked=!!t.neonEnabled;
+}
 
+function saveCustomPalette(){
+  const nameEl=document.getElementById("customPaletteName");
+  const name=(nameEl?.value||"").trim();
+  if(!name){ toast("Ponle un nombre a tu paleta","error"); return; }
+  const gv=id=>document.getElementById(id).value;
+  const ga=id=>{const el=document.getElementById(id); return el?Number(el.value):100;};
+  const theme={
+    bg:gv("themeBg"),surface:gv("themeSurface"),dark:gv("themeDark"),
+    textMuted:gv("themeTextMuted"),accent:gv("themeAccent"),accent2:gv("themeAccent2"),
+    bgAlpha:ga("themeBgAlpha"),surfaceAlpha:ga("themeSurfaceAlpha"),darkAlpha:ga("themeDarkAlpha"),
+    textMutedAlpha:ga("themeTextMutedAlpha"),accentAlpha:ga("themeAccentAlpha"),accent2Alpha:ga("themeAccent2Alpha")
+  };
+  theme.neonEnabled=!!(document.getElementById("themeNeonEnabled")||{}).checked;
+  if(!storeSettings.theme) storeSettings.theme={};
+  if(!storeSettings.theme.customPalettes) storeSettings.theme.customPalettes=[];
+  storeSettings.theme.customPalettes.push({ id:"custom_"+Date.now(), label:name, swatch:theme.accent, theme });
+  saveSettings();
+  renderNeonPalettes();
+  if(nameEl) nameEl.value="";
+  toast("Paleta personalizada guardada","success");
+}
 
-
-
+function deleteCustomPalette(id){
+  if(!storeSettings.theme || !storeSettings.theme.customPalettes) return;
+  if(!confirm("¿Eliminar esta paleta personalizada?")) return;
+  storeSettings.theme.customPalettes=storeSettings.theme.customPalettes.filter(p=>p.id!==id);
+  saveSettings();
+  renderNeonPalettes();
+  toast("Paleta eliminada","success");
+}
 
 const LABEL_DEF={mayor:["MAYOR","#dc2626","#f97316"],media_docena:["½ DOC","#facc15","#fb923c"],docena:["DOC","#2563eb","#06b6d4"],fardo:["FARDO","#16a34a","#84cc16"]};
 function getLabel(k){const d=LABEL_DEF[k];return Object.assign({c1:d[1],c2:d[2],grad:false},(storeSettings.labelColors||{})[k]||{});}
@@ -1746,11 +1862,77 @@ function applyTheme(theme){
   document.documentElement.classList.toggle("neon-mode", !!t.neonEnabled);
 }
 
+function populateThemeInputs(){
+  const t=Object.assign({},THEME_DEFAULTS,storeSettings.theme||{});
+  const map={themeBg:t.bg,themeSurface:t.surface,themeDark:t.dark,themeTextMuted:t.textMuted,themeAccent:t.accent,themeAccent2:t.accent2};
+  Object.entries(map).forEach(([id,val])=>{
+    const colorEl=document.getElementById(id);
+    const hexEl=document.getElementById(id+"Hex");
+    if(colorEl) colorEl.value=val;
+    if(hexEl) hexEl.value=val;
+  });
+  const alphaMap={themeBgAlpha:t.bgAlpha,themeSurfaceAlpha:t.surfaceAlpha,themeDarkAlpha:t.darkAlpha,themeTextMutedAlpha:t.textMutedAlpha,themeAccentAlpha:t.accentAlpha,themeAccent2Alpha:t.accent2Alpha};
+  Object.entries(alphaMap).forEach(([id,val])=>{
+    const r=document.getElementById(id);
+    if(r) r.value=val??100;
+    onAlphaInput(id,id+"Label");
+  });
+  const neonChk=document.getElementById("themeNeonEnabled");
+  if(neonChk) neonChk.checked=!!t.neonEnabled;
+}
 
+function syncThemeHex(colorId,hexId){
+  const c=document.getElementById(colorId), h=document.getElementById(hexId);
+  if(c&&h) h.value=c.value;
+}
 
+function syncThemeColor(hexId,colorId){
+  const h=document.getElementById(hexId), c=document.getElementById(colorId);
+  if(!h||!c) return;
+  let v=h.value.trim();
+  if(!v.startsWith("#")) v="#"+v;
+  if(/^#[0-9a-fA-F]{6}$/.test(v)) c.value=v;
+}
 
+function previewTheme(){
+  const gv=id=>{const el=document.getElementById(id);return el?el.value:null;};
+  const ga=id=>{const el=document.getElementById(id); return el?Number(el.value):100;};
+  const neonChk=document.getElementById("themeNeonEnabled");
+  applyTheme({
+    bg:gv("themeBg"),surface:gv("themeSurface"),dark:gv("themeDark"),
+    textMuted:gv("themeTextMuted"),accent:gv("themeAccent"),accent2:gv("themeAccent2"),
+    bgAlpha:ga("themeBgAlpha"),surfaceAlpha:ga("themeSurfaceAlpha"),darkAlpha:ga("themeDarkAlpha"),
+    textMutedAlpha:ga("themeTextMutedAlpha"),accentAlpha:ga("themeAccentAlpha"),accent2Alpha:ga("themeAccent2Alpha"),
+    neonEnabled:neonChk?neonChk.checked:false
+  });
+}
 
+function saveThemeSettings(){
+  const gv=id=>document.getElementById(id).value;
+  const ga=id=>{const el=document.getElementById(id); return el?Number(el.value):100;};
+  const neonChk=document.getElementById("themeNeonEnabled");
+  storeSettings.theme={
+    bg:gv("themeBg"),surface:gv("themeSurface"),dark:gv("themeDark"),
+    textMuted:gv("themeTextMuted"),accent:gv("themeAccent"),accent2:gv("themeAccent2"),
+    bgAlpha:ga("themeBgAlpha"),surfaceAlpha:ga("themeSurfaceAlpha"),darkAlpha:ga("themeDarkAlpha"),
+    textMutedAlpha:ga("themeTextMutedAlpha"),accentAlpha:ga("themeAccentAlpha"),accent2Alpha:ga("themeAccent2Alpha"),
+    neonEnabled:neonChk?neonChk.checked:false,
+    customPalettes:getCustomPalettes()
+  };
+  saveSettings();
+  applyTheme();
+  toast("Colores guardados","success");
+}
 
+function resetThemeSettings(){
+  const keepCustom=getCustomPalettes();
+  storeSettings.theme=Object.assign({},THEME_DEFAULTS,{customPalettes:keepCustom});
+  saveSettings();
+  applyTheme();
+  populateThemeInputs();
+  renderNeonPalettes();
+  toast("Colores restablecidos","success");
+}
 
 function populateDeptSelects(){
   const depts=Object.keys(GT_DATA).sort((a,b)=>a.localeCompare(b,'es'));
@@ -1764,7 +1946,7 @@ function populateDeptSelects(){
   });
 }
 
-// Guarda GT_DATA/GT_ALDEAS completos en Firebase (mismo patron que usa el admin al importar CSV)
+// Guarda GT_DATA/GT_ALDEAS completos en Firebase (mismo patrón que usa el admin al importar CSV)
 function saveGeoDataMerge(){
   if(window._fb && window._fb.ready()){
     window._fb.saveGeoData({departamentos:GT_DATA,aldeas:GT_ALDEAS});
@@ -1859,10 +2041,10 @@ function populateCategorySelect(){
   const current=catSel.value;
   const cats=[...new Set(products.map(p=>{
     if(p.categoria&&p.categoria.trim()) return p.categoria.trim();
-    const m=(p.desc||"").match(/categor[ii]a:\s*(.+)/i);
+    const m=(p.desc||"").match(/categor[íi]a:\s*(.+)/i);
     return m?m[1].trim():"";
   }).filter(Boolean))].sort();
-  catSel.innerHTML="<option value=''>Todas las categorias</option>";
+  catSel.innerHTML="<option value=''>Todas las categorías</option>";
   cats.forEach(c=>{const o=document.createElement("option");o.value=c;o.textContent=c;catSel.appendChild(o);});
   if(current) catSel.value=current;
 }
@@ -1874,7 +2056,7 @@ function renderShop(){
   const cat=document.getElementById("filterCategory")?.value||"";
   let filtered=products.filter(p=>{
     const ms=!search||p.name.toLowerCase().includes(search)||(p.sku||"").toLowerCase().includes(search);
-    const pCat=p.categoria&&p.categoria.trim()?p.categoria.trim():(()=>{const m=(p.desc||"").match(/categor[ii]a:\s*(.+)/i);return m?m[1].trim():"";})();
+    const pCat=p.categoria&&p.categoria.trim()?p.categoria.trim():(()=>{const m=(p.desc||"").match(/categor[íi]a:\s*(.+)/i);return m?m[1].trim():"";})();
     const mc=!cat||pCat===cat;
     return ms&&mc;
   });
@@ -1948,18 +2130,18 @@ function changeQty(id,delta){
   const ci=cart.find(x=>x.id===id), p=products.find(x=>x.id===id); if(!ci)return;
   ci.qty+=delta;
   if(ci.qty<=0) cart=cart.filter(x=>x.id!==id);
-  else if(p&&ci.qty>p.stock){ci.qty=p.stock;toast("Maximo disponible: "+p.stock,"error");}
+  else if(p&&ci.qty>p.stock){ci.qty=p.stock;toast("Máximo disponible: "+p.stock,"error");}
   saveCart(); updateCartCount(); renderCart();
 }
 function setQty(id,val){
   const ci=cart.find(x=>x.id===id), p=products.find(x=>x.id===id); if(!ci)return;
   let v=parseInt(val,10);
   if(isNaN(v)||v<1) v=1;
-  if(p&&v>p.stock){v=p.stock;toast("Maximo disponible: "+p.stock,"error");}
+  if(p&&v>p.stock){v=p.stock;toast("Máximo disponible: "+p.stock,"error");}
   ci.qty=v; saveCart(); updateCartCount(); renderCart();
 }
 function removeFromCart(id){cart=cart.filter(x=>x.id!==id);saveCart();updateCartCount();renderCart();}
-function clearCart(){if(!cart.length)return;if(!confirm("¿Vaciar el carrito? Se eliminaran todos los productos."))return;cart=[];saveCart();updateCartCount();renderCart();toast("Carrito vaciado","success");}
+function clearCart(){if(!cart.length)return;if(!confirm("¿Vaciar el carrito? Se eliminarán todos los productos."))return;cart=[];saveCart();updateCartCount();renderCart();toast("Carrito vaciado","success");}
 function updateCartCount(){
   const total=cart.reduce((s,c)=>s+c.qty,0);
   const badge=document.getElementById("cartBadge");
@@ -1977,7 +2159,7 @@ function setVistaShop(vista){
 function setMayoreoTipo(tipo){
   mayoreoTipo=tipo; mayoreoMode=tipo!=="publico"&&tipo!=="";
   const allLabels={...PRECIO_TIPOS,...MAYOREO_SUB_TIPOS};
-  const label=allLabels[tipo||"publico"]?.label||"Publico";
+  const label=allLabels[tipo||"publico"]?.label||"Público";
   const esPublico=(tipo==="publico"||!tipo);
   const btnPub=document.getElementById("shopBtnPublico");
   const btnMay=document.getElementById("shopBtnMayoristas");
@@ -1996,7 +2178,7 @@ function setMayoreoTipo(tipo){
 function renderCart(){
   const itemsEl=document.getElementById("cartItems"), sumEl=document.getElementById("cartSummary");
   if(!cart.length){
-    itemsEl.innerHTML="<div class='empty-cart'><div style='font-size:4rem;margin-bottom:1rem;'>🛒</div><p style='font-size:1.1rem;font-weight:500;'>Tu carrito esta vacio</p><button class='btn btn-primary' style='margin-top:2rem;' onclick=\"showPage('shop')\">Ver Catalogo</button></div>";
+    itemsEl.innerHTML="<div class='empty-cart'><div style='font-size:4rem;margin-bottom:1rem;'>🛒</div><p style='font-size:1.1rem;font-weight:500;'>Tu carrito está vacío</p><button class='btn btn-primary' style='margin-top:2rem;' onclick=\"showPage('shop')\">Ver Catálogo</button></div>";
     sumEl.innerHTML=""; return;
   }
   itemsEl.innerHTML=cart.map(ci=>{
@@ -2021,7 +2203,7 @@ function renderCart(){
       if((parseFloat(p.precio_media_docena)||0)>0&&ci.qty<6) opts.push({falta:6-ci.qty,umbral:6,label:"½ DOC (6u)"});
       if(!opts.length) return"";
       opts.sort((a,b)=>a.umbral-b.umbral);
-      return "<div style='font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem'>Agrega "+opts[0].falta+" mas para precio "+opts[0].label+"</div>";
+      return "<div style='font-size:0.75rem;color:var(--text-muted);margin-top:0.15rem'>Agrega "+opts[0].falta+" más para precio "+opts[0].label+"</div>";
     })();
     return "<div class='cart-item'>"+
       (img?"<img class='cart-item-img' src='"+img+"' onerror=\"this.style.display='none'\">":"<div class='cart-item-img' style='display:flex;align-items:center;justify-content:center;font-size:2rem'>🖼</div>")+
@@ -2047,7 +2229,7 @@ function renderCart(){
   const total=cart.reduce((s,ci)=>{const p=products.find(x=>x.id===ci.id);return s+(p?getPrecioCarritoItem(p,ci.qty).precio*ci.qty:0);},0);
   const totalPub=cart.reduce((s,ci)=>{const p=products.find(x=>x.id===ci.id);return s+(p?p.price*ci.qty:0);},0);
   const allLabels={...PRECIO_TIPOS,...MAYOREO_SUB_TIPOS};
-  const tipoLabel=allLabels[mayoreoTipo||"publico"]?.label||"Publico";
+  const tipoLabel=allLabels[mayoreoTipo||"publico"]?.label||"Público";
   const tipoIcon=allLabels[mayoreoTipo||"publico"]?.icon||"🛒";
   const esMayoreo=mayoreoMode&&mayoreoTipo!=="publico";
   sumEl.innerHTML="<div class='cart-summary'>"+
@@ -2063,10 +2245,10 @@ function renderCart(){
       "<div id='mayoreoSubButtons' style='display:none;grid-template-columns:1fr 1fr;gap:0.5rem;margin-top:0.4rem'></div>"+
     "</div>"+
     "<button class='checkout-btn' onclick='openCheckout()'>Proceder al Pago</button>"+
-    "<button class='quote-btn' onclick='openQuote()'>Generar Cotizacion PDF</button>"+
+    "<button class='quote-btn' onclick='openQuote()'>Generar Cotización PDF</button>"+
     "<button class='clear-cart-btn' onclick='clearCart()'>🗑 Vaciar Carrito</button>"+
   "</div>";
-  // Botones nivel 1: Publico / Mayoristas
+  // Botones nivel 1: Público / Mayoristas
   const bc=document.getElementById("mayoreoTipoButtons");
   if(bc){
     Object.entries(PRECIO_TIPOS).forEach(([k,v])=>{
@@ -2082,7 +2264,7 @@ function renderCart(){
       bc.appendChild(b);
     });
   }
-  // Botones nivel 2: ½ DOC / DOC / FARDO (solo si esta en modo mayoreo)
+  // Botones nivel 2: ½ DOC / DOC / FARDO (solo si está en modo mayoreo)
   const sb=document.getElementById("mayoreoSubButtons");
   if(sb){
     if(esMayoreo){
@@ -2102,7 +2284,7 @@ function renderCart(){
 }
 
 function openCheckout(){
-  if(!cart.length){toast("El carrito esta vacio","error");return;}
+  if(!cart.length){toast("El carrito está vacío","error");return;}
   populateDeptSelects();
   const div=document.getElementById("checkoutItemsDiv");
   div.innerHTML=cart.map(ci=>{const p=products.find(x=>x.id===ci.id);if(!p)return"";const pu=getPrecioCarritoItem(p,ci.qty).precio;return"<div class='checkout-item-row'><span>"+p.name+" <strong>x"+ci.qty+"</strong></span><span>Q"+(pu*ci.qty).toFixed(2)+"</span></div>";}).join("");
@@ -2129,14 +2311,14 @@ function updateCheckoutTotal(){
   let shipping=0;
   if(isPickup){
     freeBadge.style.display="none";
-    shipDisplay.textContent="🏪 Recoge en tienda — sin costo de envio";
+    shipDisplay.textContent="🏪 Recoge en tienda — sin costo de envío";
   } else if(subtotal>=threshold){
     freeBadge.style.display="block";
-    shipDisplay.textContent="¡Envio gratis aplicado!";
+    shipDisplay.textContent="¡Envío gratis aplicado!";
   } else {
     shipping=(dept&&mun)?getShippingCost(dept,mun,aldea):(storeSettings.defaultShipping??25);
     freeBadge.style.display="none";
-    shipDisplay.textContent="Costo de envio estimado: Q"+shipping.toFixed(2);
+    shipDisplay.textContent="Costo de envío estimado: Q"+shipping.toFixed(2);
   }
   const total=subtotal+shipping;
   const el=document.getElementById("checkoutTotal"); if(el)el.textContent="Q"+total.toFixed(2);
@@ -2222,11 +2404,11 @@ async function placeOrder(){
   const address=document.getElementById("buyerAddress").value.trim();
   const notes=document.getElementById("buyerNotes").value.trim();
   if(!name||!contact||!dept||!mun){toast("Completa todos los campos requeridos (*)","error");return;}
-  if(!isValidWaOrGmail(contact)){toast("Ingresa un numero de WhatsApp valido o un correo de Gmail (@gmail.com)","error");return;}
+  if(!isValidWaOrGmail(contact)){toast("Ingresa un número de WhatsApp válido o un correo de Gmail (@gmail.com)","error");return;}
   if(dept==="__new__"||mun==="__new__"){toast("Presiona 'Agregar' para confirmar tu departamento/municipio nuevo","error");return;}
   if(document.getElementById("buyerAldea")?.value==="__new__"){toast("Presiona 'Agregar' para confirmar tu lugar nuevo","error");return;}
   const selectedPayment=getSelectedPaymentMethod();
-  if(!selectedPayment){toast("Selecciona un metodo de pago","error");return;}
+  if(!selectedPayment){toast("Selecciona un método de pago","error");return;}
   // Pickup store validation
   let pickupStore=null;
   if(selectedPayment.key==="pickup"){
@@ -2245,20 +2427,20 @@ async function placeOrder(){
   const order={id:_oid,date:new Date().toISOString(),status:"Pendiente",subtotal,shipping,total,
     payment:{key:selectedPayment.key,label:selectedPayment.label,icon:selectedPayment.icon},
     pickupStore:pickupStore?{id:pickupStore.id,nombre:pickupStore.nombre,direccion:pickupStore.direccion}:null,
-    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,address,notes},items,mayoreoTipo:mayoreoTipo||null};
+    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,address,notes},items,mayoreoTipo:mayoreoTipo||null,sellerCode:(window.getSellerCode&&window.getSellerCode())||null};
   if(typeof _client!=="undefined" && _client) order.customerUid=_client.uid;
   orders.push(order);
   localStorage.setItem("lx_orders",JSON.stringify(orders));
   if(window._fb && window._fb.ready()) window._lastOrderKeyPromise=window._fb.saveOrder(order).then(k=>{ if(k){ order._key=k; rememberMyOrder(order,k); } return k; }).catch(e=>{ console.warn("saveOrder:",e); return null; });
   const wa=storeSettings.waNumber;
   if(wa){
-    const tipoLabel=PRECIO_TIPOS[mayoreoTipo||"publico"]?.label||"Publico";
+    const tipoLabel=PRECIO_TIPOS[mayoreoTipo||"publico"]?.label||"Público";
     let msg="Nuevo Pedido #"+order.id+"\n"+name+" | "+contact+"\n"+dept+", "+mun+(address?" - "+address:"")+"\n";
     if(mayoreoMode&&mayoreoTipo&&mayoreoTipo!=="publico") msg+="Precio "+tipoLabel+"\n";
     msg+="Pago: "+selectedPayment.icon+" "+selectedPayment.label+"\n";
     if(pickupStore) msg+="🏪 Tienda de recogida: "+pickupStore.nombre+" — "+pickupStore.direccion+"\n";
     msg+="\nProductos:\n"; items.forEach(it=>{msg+="- "+it.name+" x"+it.qty+" = Q"+(it.price*it.qty).toFixed(2)+"\n";});
-    msg+="\nSubtotal: Q"+subtotal.toFixed(2)+"\nEnvio: Q"+shipping.toFixed(2)+"\nTOTAL: Q"+total.toFixed(2);
+    msg+="\nSubtotal: Q"+subtotal.toFixed(2)+"\nEnvío: Q"+shipping.toFixed(2)+"\nTOTAL: Q"+total.toFixed(2);
     if(notes) msg+="\nNotas: "+notes;
     window.open("https://wa.me/"+wa+"?text="+encodeURIComponent(msg),"_blank");
   }
@@ -2292,7 +2474,7 @@ async function doTrack(){
     res.innerHTML="<div class='track-result' style='text-align:center;color:var(--text-muted);font-weight:500;'>Buscando...</div>";
     try{ const t=await window._fb.getTracking(q); if(t) found=[t]; }catch(e){ console.warn(e); }
   } else {
-    res.innerHTML="<div class='track-result' style='text-align:center;color:var(--text-muted);font-weight:500;'>Escribe tu numero de pedido (solo numeros).</div>";
+    res.innerHTML="<div class='track-result' style='text-align:center;color:var(--text-muted);font-weight:500;'>Escribe tu número de pedido (solo números).</div>";
     return;
   }
   if(!found.length){res.innerHTML="<div class='track-result' style='text-align:center;color:var(--text-muted);font-weight:500;'>No se encontraron pedidos con esos datos.</div>";return;}
@@ -2312,10 +2494,10 @@ async function doTrack(){
     const trackUrl=o.trackingUrl||"";
     const guiaBlock=guia
       ? "<div style='background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);padding:1rem 1.2rem;margin-top:1.2rem'>"+
-          "<div style='font-size:0.8rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:0.4rem'>📦 Numero de Guia</div>"+
+          "<div style='font-size:0.8rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:0.4rem'>📦 Número de Guía</div>"+
           "<div style='font-size:1.05rem;font-weight:800;color:var(--dark);letter-spacing:0.5px;word-break:break-all'>"+guia+"</div>"+
           (trackUrl
-            ? "<a href='"+trackUrl+"' target='_blank' rel='noopener' style='display:inline-flex;align-items:center;gap:0.4rem;margin-top:0.8rem;background:var(--gradient-primary);color:#fff;border-radius:100px;padding:0.55rem 1.2rem;font-size:0.88rem;font-weight:700;text-decoration:none;box-shadow:var(--shadow-glow)'>🔗 Rastrear en la paqueteria →</a>"
+            ? "<a href='"+trackUrl+"' target='_blank' rel='noopener' style='display:inline-flex;align-items:center;gap:0.4rem;margin-top:0.8rem;background:var(--gradient-primary);color:#fff;border-radius:100px;padding:0.55rem 1.2rem;font-size:0.88rem;font-weight:700;text-decoration:none;box-shadow:var(--shadow-glow)'>🔗 Rastrear en la paquetería →</a>"
             : "")+
         "</div>"
       : "";
@@ -2356,7 +2538,7 @@ async function doLogin(){
   const user=document.getElementById("loginUser").value.trim();
   const pass=document.getElementById("loginPass").value;
   if(!pass){toast("Escribe la contraseña","error");return;}
-  if(!window._fbAdminLogin){toast("Sin conexion con Firebase","error");return;}
+  if(!window._fbAdminLogin){toast("Sin conexión con Firebase","error");return;}
   const r=await window._fbAdminLogin(user.includes("@")?user:"",pass);
   if(!r.ok){toast("Credenciales incorrectas","error");return;}
   loggedIn=true;
@@ -2421,16 +2603,16 @@ function renderAdminProducts(){
   }).join()||"<tr><td colspan='7' style='text-align:center;color:var(--text-muted)'>Sin productos</td></tr>";
   var bar=document.getElementById("adminPaginationBar");
   if(bar){
-    bar.innerHTML="<span style='font-size:0.9rem;color:var(--text-muted);margin-right:0.5rem'>"+total+" productos — Pag "+adminPage+"/"+totalPages+"</span>"+
+    bar.innerHTML="<span style='font-size:0.9rem;color:var(--text-muted);margin-right:0.5rem'>"+total+" productos — Pág "+adminPage+"/"+totalPages+"</span>"+
       (adminPage>1?"<button class='pg-btn' onclick='adminPage--;renderAdminProducts()'>← Ant</button>":"")+
       (adminPage<totalPages?"<button class='pg-btn' onclick='adminPage++;renderAdminProducts()'>Sig →</button>":"");
   }
 }
 function populateInventorySelect(){
-  // Con 11k productos no cargamos todo en el select - usamos busqueda
+  // Con 11k productos no cargamos todo en el select - usamos búsqueda
   var sel=document.getElementById("invProductSelect"); if(!sel)return;
   sel.innerHTML="<option value=''>Nuevo producto</option>";
-  // Solo cargar si hay busqueda activa
+  // Solo cargar si hay búsqueda activa
   var q=(document.getElementById("invSearchInput")?.value||"").toLowerCase().trim();
   if(!q)return;
   var matches=products.filter(p=>p.name.toLowerCase().includes(q)||(p.sku||"").toLowerCase().includes(q)).slice(0,30);
@@ -2489,7 +2671,7 @@ function openEditModal(id){
   const uf=document.getElementById("fUnidFardo"); if(uf) uf.value=(p.unidades_fardo||0)>0?p.unidades_fardo:"";
   const ex=document.getElementById("fMayor"); if(ex) ex.value=(p.precio_mayor||0)>0?p.precio_mayor:"";
   const ue=document.getElementById("fUnidMayor"); if(ue) ue.value=(p.unidades_mayor||0)>0?p.unidades_mayor:"";
-  // Cargar imagenes multiples
+  // Cargar imágenes múltiples
   if(p.images && p.images.length){
     _multiImgs = p.images.map(src=>({type: src.startsWith("data:")?"base64":"url", src}));
   } else {
@@ -2607,11 +2789,11 @@ function saveProduct(){
 
   const base64Indices = validImgs.map((m,i)=>m.type==="base64"?i:-1).filter(i=>i>=0);
   if(base64Indices.length){
-    if(btnSave){btnSave.disabled=true;btnSave.textContent="Subiendo imagenes (0/"+base64Indices.length+")...";}
+    if(btnSave){btnSave.disabled=true;btnSave.textContent="Subiendo imágenes (0/"+base64Indices.length+")...";}
     let done=0;
     const resolved=[...validImgs.map(m=>m.src)];
     Promise.all(base64Indices.map(i=>
-      uploadToImgBB(validImgs[i].src).then(url=>{resolved[i]=url;done++;if(btnSave)btnSave.textContent="Subiendo imagenes ("+done+"/"+base64Indices.length+")...";})
+      uploadToImgBB(validImgs[i].src).then(url=>{resolved[i]=url;done++;if(btnSave)btnSave.textContent="Subiendo imágenes ("+done+"/"+base64Indices.length+")...";})
     )).then(()=>finalize(resolved))
      .catch(err=>{
        console.error("Cloudinary error:",err);
@@ -2631,7 +2813,7 @@ function deleteProduct(id){
   products=products.filter(x=>x.id!==id); saveProducts(); renderAdminProducts(); populateInventorySelect(); renderShop(); toast("Eliminado","success");
 }
 function deleteAllInventory(){
-  if(!confirm("⚠️ ¿Estas seguro que deseas eliminar TODO el inventario?\nEsta accion no se puede deshacer."))return;
+  if(!confirm("⚠️ ¿Estás seguro que deseas eliminar TODO el inventario?\nEsta acción no se puede deshacer."))return;
   if(!confirm("¿Confirmas que quieres borrar los "+products.length+" productos?"))return;
   products=[];
   saveProducts();
@@ -2649,7 +2831,7 @@ let _multiImgs = []; // [{type:"url"|"base64", src:"..."}, ...]
 function _renderMultiImgList(){
   const cont = document.getElementById("multiImgList"); if(!cont) return;
   if(!_multiImgs.length){
-    cont.innerHTML = "<p style='font-size:0.85rem;color:var(--text-muted)'>Sin imagenes. Agrega una URL o sube un archivo.</p>";
+    cont.innerHTML = "<p style='font-size:0.85rem;color:var(--text-muted)'>Sin imágenes. Agrega una URL o sube un archivo.</p>";
     return;
   }
   cont.innerHTML = _multiImgs.map((img, i) => {
@@ -2669,7 +2851,7 @@ function _removeImg(i){
   _renderMultiImgList();
 }
 function addImgUrlRow(){
-  if(_multiImgs.length>=5){toast("Maximo 5 imagenes","error");return;}
+  if(_multiImgs.length>=5){toast("Máximo 5 imágenes","error");return;}
   _multiImgs.push({type:"url", src:""});
   _renderMultiImgList();
   setTimeout(()=>{
@@ -2686,13 +2868,13 @@ function _loadImage(src){
 }
 // Prepara la imagen respetando su formato: PNG sigue PNG (con transparencia), WebP sigue WebP,
 // JPG sigue JPG, GIF y SVG se conservan tal cual. Formatos que el navegador no puede leer
-// (HEIC, TIFF, etc.) se envian originales y Cloudinary los convierte.
+// (HEIC, TIFF, etc.) se envían originales y Cloudinary los convierte.
 async function _prepareImageFile(file){
   const ext=_fileExt(file), mime=(file.type||"").toLowerCase();
   const MAXBYTES=9.5*1024*1024;
   const original=await _readAsDataURL(file);
   if(mime==="image/gif"||ext==="gif"||mime==="image/svg+xml"||ext==="svg"){
-    if(file.size>MAXBYTES){ toast(file.name+" pesa mas de 10 MB","error"); return null; }
+    if(file.size>MAXBYTES){ toast(file.name+" pesa más de 10 MB","error"); return null; }
     return original;
   }
   try{
@@ -2714,7 +2896,7 @@ async function _prepareImageFile(file){
     if(w===ow&&h===oh&&original.length<=out.length&&file.size<=MAXBYTES) return original;
     return out;
   }catch(e){
-    if(file.size>MAXBYTES){ toast(file.name+" pesa mas de 10 MB","error"); return null; }
+    if(file.size>MAXBYTES){ toast(file.name+" pesa más de 10 MB","error"); return null; }
     return original;
   }
 }
@@ -2722,9 +2904,9 @@ async function addImgFileRows(input){
   const files=[...input.files];
   input.value="";
   const slots = 5 - _multiImgs.length;
-  if(slots<=0){toast("Maximo 5 imagenes","error");return;}
+  if(slots<=0){toast("Máximo 5 imágenes","error");return;}
   const toAdd = files.slice(0, slots);
-  if(files.length>slots) toast("Solo se agregaran "+slots+" imagen(es) (limite 5)","error");
+  if(files.length>slots) toast("Solo se agregarán "+slots+" imagen(es) (límite 5)","error");
   for(const file of toAdd){
     const okType=(file.type||"").indexOf("image/")===0 || /\.(png|jpe?g|jfif|webp|gif|bmp|svg|avif|heic|heif|tiff?)$/i.test(file.name||"");
     if(!okType){ toast((file.name||"Archivo")+" no es una imagen","error"); continue; }
@@ -2778,7 +2960,7 @@ function renderAdminOrders(){
       "<td style='font-size:0.85rem;white-space:nowrap'>"+payLabel+"</td>"+
       "<td><strong>Q"+o.total.toFixed(2)+"</strong></td>"+
       "<td style='min-width:220px'>"+
-        "<input type='text' placeholder='Nº de guia (ej: 3W265...)' value='"+guia+"' "+
+        "<input type='text' placeholder='Nº de guía (ej: 3W265...)' value='"+guia+"' "+
           "onchange='saveOrderTracking("+o.id+",this.value,document.getElementById(\"nota_"+o.id+"\").value,document.getElementById(\"url_"+o.id+"\").value)' "+
           "style='width:100%;padding:0.4rem 0.6rem;border:1px solid var(--border);border-radius:6px;font-size:0.82rem;margin-bottom:0.3rem;font-family:inherit'>"+
         "<input type='text' id='url_"+o.id+"' placeholder='URL rastreo (https://...)' value='"+url+"' "+
@@ -2815,7 +2997,7 @@ function saveOrderTracking(id, guia, nota, url){
   if(window._fb && window._fb.ready() && o._key){
     window._fb.updateOrderTracking(o._key,{trackingGuia:o.trackingGuia,trackingNote:o.trackingNote,trackingUrl:o.trackingUrl},o);
   }
-  toast("Guia/Nota guardada","success");
+  toast("Guía/Nota guardada","success");
 }
 
 function saveFbConfig(){
@@ -2930,13 +3112,13 @@ function saveShippingCost(){
   const free=parseFloat(document.getElementById("freeShippingThreshold").value);
   if(!isNaN(def)) storeSettings.defaultShipping=def;
   if(!isNaN(free)) storeSettings.freeShippingAt=free;
-  saveSettings(); applyStoreSettings(); toast("Configuracion guardada","success");
+  saveSettings(); applyStoreSettings(); toast("Configuración guardada","success");
 }
 function renderShippingZones(){
   const cont=document.getElementById("shippingZonesList"); if(!cont)return;
   const zones=storeSettings.shippingZones||{}, entries=Object.entries(zones);
   if(!entries.length){cont.innerHTML="<p style='font-size:0.95rem;color:var(--text-muted)'>Sin zonas especiales configuradas.</p>";return;}
-  cont.innerHTML="<table class='admin-table'><thead><tr><th>Departamento</th><th>Municipio</th><th>Lugar</th><th>Costo</th><th>Accion</th></tr></thead><tbody>"+
+  cont.innerHTML="<table class='admin-table'><thead><tr><th>Departamento</th><th>Municipio</th><th>Lugar</th><th>Costo</th><th>Acción</th></tr></thead><tbody>"+
     entries.map(([k,v])=>{const parts=k.split("|");const d=parts[0],m=parts[1],a=parts[2]||"";return"<tr><td>"+d+"</td><td>"+m+"</td><td>"+(a?"<span style='background:var(--green-soft);color:var(--green-soft-text);border-radius:100px;padding:0.2rem 0.6rem;font-size:0.8rem;font-weight:700'>"+a+"</span>":"<span style='color:var(--text-muted);font-size:0.85rem'>—</span>")+"</td><td><strong>Q"+v+"</strong></td><td><button class='btn-del' onclick='removeShippingZone(\""+k+"\")'>Quitar</button></td></tr>";}).join("")+
   "</tbody></table>";
 }
@@ -2947,7 +3129,7 @@ function openQuote(){
   document.getElementById("quoteDate").textContent=new Date().toLocaleDateString("es-GT",{year:"numeric",month:"long",day:"numeric"});
 
   const esMayoreo=mayoreoMode&&mayoreoTipo&&mayoreoTipo!=="publico";
-  const labelActivo=esMayoreo?(MAYOREO_SUB_TIPOS[mayoreoTipo]?.label||mayoreoTipo):"Publico";
+  const labelActivo=esMayoreo?(MAYOREO_SUB_TIPOS[mayoreoTipo]?.label||mayoreoTipo):"Público";
   const colorTotal=esMayoreo?"var(--green)":"var(--accent)";
 
   // Siempre mostrar solo el precio del tipo seleccionado
@@ -2967,9 +3149,9 @@ function printQuote(){window.print();}
 function shareQuoteWhatsApp(){
   const wa=storeSettings.waNumber, name=storeSettings.name||"Libreria Y Curiosidades Eben-Ezer Temporada";
   const esMayoreo=mayoreoMode&&mayoreoTipo&&mayoreoTipo!=="publico";
-  const labelActivo=esMayoreo?(MAYOREO_SUB_TIPOS[mayoreoTipo]?.label||mayoreoTipo):"Publico";
+  const labelActivo=esMayoreo?(MAYOREO_SUB_TIPOS[mayoreoTipo]?.label||mayoreoTipo):"Público";
   const client=document.getElementById("quoteClient").value;
-  let msg="Cotizacion - "+name+"\n"+new Date().toLocaleDateString("es-GT")+"\nPrecios: "+labelActivo+"\n";
+  let msg="Cotización - "+name+"\n"+new Date().toLocaleDateString("es-GT")+"\nPrecios: "+labelActivo+"\n";
   if(client) msg+="Cliente: "+client+"\n";
   msg+="\n";
   cart.forEach(ci=>{const p=products.find(x=>x.id===ci.id);if(!p)return;const pu=getPrecioCarritoItem(p,ci.qty).precio;msg+="- "+p.name+" x"+ci.qty+" = Q"+(pu*ci.qty).toFixed(2)+"\n";});
@@ -2984,8 +3166,8 @@ function exportInventoryCSV(){
   if(!products.length){toast("No hay productos para exportar","error");return;}
   var q=(document.getElementById("adminSearch")?.value||"").toLowerCase().trim();
   var lista=q?products.filter(function(p){return p.name.toLowerCase().includes(q)||(p.sku||"").toLowerCase().includes(q);}):products;
-  if(!lista.length){toast("No hay productos que coincidan con la busqueda","error");return;}
-  var headers=["sku","nombre","precio","costo","precio_oferta","precio_media_docena","precio_docena","precio_fardo","unidades_fardo","precio_mayor","unidades_mayor","stock","descripcion","imgUrl","Categoria"];
+  if(!lista.length){toast("No hay productos que coincidan con la búsqueda","error");return;}
+  var headers=["sku","nombre","precio","costo","precio_oferta","precio_media_docena","precio_docena","precio_fardo","unidades_fardo","precio_mayor","unidades_mayor","stock","descripcion","imgUrl","Categoría"];
   var rows=lista.map(function(p){
     return [
       fCSV(p.sku||""),
@@ -3012,7 +3194,7 @@ function exportInventoryCSV(){
   var a=document.createElement("a");
   a.href=url; a.download=nombreArchivo; a.click();
   URL.revokeObjectURL(url);
-  toast(q?"Exportados "+lista.length+" productos de la busqueda":"Inventario completo exportado","success");
+  toast(q?"Exportados "+lista.length+" productos de la búsqueda":"Inventario completo exportado","success");
 }
 
 function fCSV(v){
@@ -3030,8 +3212,8 @@ function importInventoryCSV(e){
       var lines=ev.target.result.replace(/\r/g,"").split("\n").filter(function(l){return l.trim();});
       if(lines.length<2){toast("Archivo vacio o sin datos","error");return;}
       function normH(s){return s.toLowerCase().trim()
-        .replace(/a/g,"a").replace(/e/g,"e").replace(/i/g,"i")
-        .replace(/o/g,"o").replace(/u/g,"u").replace(/ü/g,"u").replace(/ñ/g,"n");}
+        .replace(/á/g,"a").replace(/é/g,"e").replace(/í/g,"i")
+        .replace(/ó/g,"o").replace(/ú/g,"u").replace(/ü/g,"u").replace(/ñ/g,"n");}
       var header=parseCSVRow(lines[0]).map(function(h){return normH(h.replace(/^﻿/,""));});
       function gi(keys){for(var k=0;k<keys.length;k++){var i=header.indexOf(normH(keys[k]));if(i>=0)return i;}return -1;}
       var idx={
@@ -3050,7 +3232,7 @@ function importInventoryCSV(e){
         stock:header.indexOf("stock"),
         desc:gi(["descripcion","desc"]),
         imgUrl:gi(["imgurl","img_url","imagen"]),
-        categoria:gi(["categoria","categoria","category"])
+        categoria:gi(["categoria","categoría","category"])
       };
       if(idx.name<0||idx.price<0){toast("El CSV necesita columnas: nombre y precio","error");return;}
       var added=0,updated=0;
@@ -3134,12 +3316,12 @@ function shareProduct(id, event) {
   }
 }
 
-// ── METODOS DE PAGO ──────────────────────────────────────────────
+// ── MÉTODOS DE PAGO ──────────────────────────────────────────────
 function getPaymentMethods(){
   return storeSettings.paymentMethods || {
     cod:{enabled:true,label:"Pago Contra Entrega",icon:"🚚",desc:""},
     transfer:{enabled:false,label:"Transferencia Bancaria",icon:"🏦",desc:""},
-    deposit:{enabled:false,label:"Deposito Bancario",icon:"💵",desc:""}
+    deposit:{enabled:false,label:"Depósito Bancario",icon:"💵",desc:""}
   };
 }
 function applyPaymentMethodsAdmin(){
@@ -3162,10 +3344,10 @@ function savePaymentMethods(){
   storeSettings.paymentMethods={
     cod:     {enabled:si("pmCodEnabled")?.checked||false,   label:"Pago Contra Entrega",    icon:"🚚", desc:si("pmCodDesc")?.value.trim()||""},
     transfer:{enabled:si("pmTransEnabled")?.checked||false, label:"Transferencia Bancaria",  icon:"🏦", desc:si("pmTransDesc")?.value.trim()||"", qr:(si("pmTransQr")?.value||"").trim(), link:(si("pmTransLink")?.value||"").trim()},
-    deposit: {enabled:si("pmDepEnabled")?.checked||false,   label:"Deposito Bancario",       icon:"💵", desc:si("pmDepDesc")?.value.trim()||""},
+    deposit: {enabled:si("pmDepEnabled")?.checked||false,   label:"Depósito Bancario",       icon:"💵", desc:si("pmDepDesc")?.value.trim()||""},
     pickup:  {enabled:si("pmPickupEnabled")?.checked||false,label:"Recoge en Tienda",        icon:"🏪", desc:si("pmPickupDesc")?.value.trim()||""}
   };
-  saveSettings(); toast("Metodos de pago guardados","success");
+  saveSettings(); toast("Métodos de pago guardados","success");
 }
 function renderCheckoutPaymentMethods(){
   const pm=getPaymentMethods();
@@ -3183,7 +3365,7 @@ function renderCheckoutPaymentMethods(){
     return true;
   });
   if(!active.length){
-    cont.innerHTML="<p style='color:var(--text-muted);font-size:0.9rem'>No hay metodos de pago configurados. Contacta al vendedor.</p>";
+    cont.innerHTML="<p style='color:var(--text-muted);font-size:0.9rem'>No hay métodos de pago configurados. Contacta al vendedor.</p>";
     return;
   }
   cont.innerHTML=active.map(([k,v],i)=>{
@@ -3237,7 +3419,7 @@ function renderPickupStoresAdmin(){
   if(!cont) return;
   const stores=storeSettings.pickupStores||[];
   if(!stores.length){
-    cont.innerHTML="<p style='color:var(--text-muted);font-size:0.9rem;padding:1rem 0'>No hay tiendas agregadas aun.</p>";
+    cont.innerHTML="<p style='color:var(--text-muted);font-size:0.9rem;padding:1rem 0'>No hay tiendas agregadas aún.</p>";
     return;
   }
   cont.innerHTML=stores.map(s=>{
@@ -3266,7 +3448,7 @@ function addPickupStore(){
   const dept=document.getElementById("psDept")?.value;
   const mun=document.getElementById("psMun")?.value;
   const aldea=document.getElementById("psAldea")?.value;
-  if(!nombre||!dir){toast("Ingresa nombre y direccion de la tienda","error");return;}
+  if(!nombre||!dir){toast("Ingresa nombre y dirección de la tienda","error");return;}
   if(!dept||!mun){toast("Selecciona departamento y municipio","error");return;}
   const key=aldea?dept+"|"+mun+"|"+aldea:dept+"|"+mun;
   if(!storeSettings.pickupStores) storeSettings.pickupStores=[];
@@ -3316,7 +3498,7 @@ function toast(msg,type){
   clearTimeout(_toastTimer); _toastTimer=setTimeout(()=>{el.className="toast";},3000);
 }
 
-// ── DETALLE DE PRODUCTO (Pagina completa) ────────────────────────
+// ── DETALLE DE PRODUCTO (Página completa) ────────────────────────
 let _pdCurrentId = null;
 
 function openProductDetail(id) {
@@ -3412,7 +3594,7 @@ function openProductDetail(id) {
   else badge.innerHTML = "";
 
   document.getElementById("pdName2").textContent = p.name;
-  document.getElementById("pdSku2").textContent = p.sku ? "Codigo: "+p.sku : "";
+  document.getElementById("pdSku2").textContent = p.sku ? "Código: "+p.sku : "";
   document.getElementById("pdDesc2").textContent = p.desc || "";
 
   const priceOldEl = document.getElementById("pdPriceOld2");
@@ -3512,7 +3694,7 @@ function pdShare() {
   }
 }
 
-// Boton atras del navegador
+// Botón atrás del navegador
 window.addEventListener("popstate", (e) => {
   if (!e.state || !e.state.productId) {
     _pdCurrentId = null;
@@ -3561,7 +3743,7 @@ function shareProduct(id, event) {
   }
 }
 
-// Init manejado por el modulo Firebase arriba
+// Init manejado por el módulo Firebase arriba
 
 /* ─── GEODATA CSV → FIREBASE ─── */
 function renderAldeaStats(){
@@ -3628,12 +3810,12 @@ function renderAldeaList(){
               '<button data-act="renameLugar" data-dept="'+escGeo(dept)+'" data-mun="'+escGeo(mun)+'" data-lugar="'+escGeo(l)+'" style="border:none;background:none;cursor:pointer;font-size:0.75rem;padding:0 0.15rem" title="Editar">✏️</button>'+
               '<button data-act="deleteLugar" data-dept="'+escGeo(dept)+'" data-mun="'+escGeo(mun)+'" data-lugar="'+escGeo(l)+'" style="border:none;background:none;cursor:pointer;color:#e11d48;font-size:0.85rem;padding:0 0.2rem" title="Eliminar">✕</button>'+
             '</span>').join("")+
-          '</div>':'<div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.3rem">Sin lugares especificos</div>')+
+          '</div>':'<div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.3rem">Sin lugares específicos</div>')+
         '</div>';
       }).join(""):'<div style="font-size:0.82rem;color:var(--text-muted)">Sin municipios</div>')+
       '</div></div>';
   });
-  cont.innerHTML=html||'<div style="text-align:center;color:var(--text-muted);padding:1.5rem;font-size:0.85rem">'+(q?"Sin resultados para tu busqueda.":"No hay geodata registrada todavia.")+'</div>';
+  cont.innerHTML=html||'<div style="text-align:center;color:var(--text-muted);padding:1.5rem;font-size:0.85rem">'+(q?"Sin resultados para tu búsqueda.":"No hay geodata registrada todavía.")+'</div>';
   if(!cont._wired){
     cont._wired=true;
     cont.addEventListener("click",function(e){
@@ -3674,7 +3856,7 @@ function renameGeoDept(dept){
   toast("Departamento actualizado ✓","success");
 }
 function deleteGeoDept(dept){
-  if(!confirm('¿Eliminar el departamento "'+dept+'" y todos sus municipios/lugares? Esta accion no se puede deshacer.'))return;
+  if(!confirm('¿Eliminar el departamento "'+dept+'" y todos sus municipios/lugares? Esta acción no se puede deshacer.'))return;
   delete GT_DATA[dept];
   delete GT_ALDEAS[dept];
   finishGeoEdit();
@@ -3766,7 +3948,7 @@ function handleAldeaCsv(input){
     const status=document.getElementById("aldeaCsvStatus");
     status.style.display="block";
     if(ok===0){
-      status.innerHTML='<div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:var(--radius-sm);padding:0.8rem;font-size:0.85rem;color:#e11d48">❌ No se encontraron filas validas. Formato: departamento,municipio,lugar</div>';
+      status.innerHTML='<div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:var(--radius-sm);padding:0.8rem;font-size:0.85rem;color:#e11d48">❌ No se encontraron filas válidas. Formato: departamento,municipio,lugar</div>';
       return;
     }
     status.innerHTML=`<div style="background:#f0f9ff;border:1px solid #bae0fd;border-radius:var(--radius-sm);padding:0.8rem;font-size:0.85rem">
@@ -3800,7 +3982,7 @@ async function saveAldeaData(){
     }
     window._pendingDepts=null;
   }
-  if(!window._fb||!window._fb.ready()){toast("Sin conexion a Firebase","error");return;}
+  if(!window._fb||!window._fb.ready()){toast("Sin conexión a Firebase","error");return;}
   try{
     await window._fb.saveGeoData({departamentos:GT_DATA,aldeas:GT_ALDEAS});
     populateDeptSelects();
@@ -3824,7 +4006,7 @@ function exportAldeaData(){
       });
     }
   }
-  // Exportar municipios que no tienen aldeas (solo estan en GT_DATA)
+  // Exportar municipios que no tienen aldeas (solo están en GT_DATA)
   for(const dept in GT_DATA){
     (GT_DATA[dept]||[]).forEach(mun=>{
       const tieneAldeas=GT_ALDEAS[dept]&&GT_ALDEAS[dept][mun]&&GT_ALDEAS[dept][mun].length>0;
@@ -3841,7 +4023,7 @@ function exportAldeaData(){
 }
 
 async function clearAldeaData(){
-  if(!confirm("¿Borrar TODA la geodata de Firebase? Los selects quedaran vacios para todos.")) return;
+  if(!confirm("¿Borrar TODA la geodata de Firebase? Los selects quedarán vacíos para todos.")) return;
   for(const k in GT_ALDEAS) delete GT_ALDEAS[k];
   for(const k in GT_DATA) delete GT_DATA[k];
   try{
@@ -3862,15 +4044,15 @@ async function clearAldeaData(){
 function downloadAldeaTemplate(){
   const rows=[
     "departamento,municipio,lugar",
-    "Quetzaltenango,San Francisco La Union,Xeaj",
+    "Quetzaltenango,San Francisco La Unión,Xeaj",
     "Guatemala,Mixco,Lo de Bran",
     "Guatemala,Mixco,Lo de Fuentes",
-    "Guatemala,Villa Nueva,Barcenas",
+    "Guatemala,Villa Nueva,Bárcenas",
     "Guatemala,Guatemala,Zona 1",
     "Chimaltenango,Chimaltenango,El Tejar",
     "Chimaltenango,Comalapa,Panimaquin",
     "Huehuetenango,Chiantla,El Rancho",
-    "Alta Verapaz,Coban,Chamche"
+    "Alta Verapaz,Cobán,Chamché"
   ];
   const blob=new Blob([rows.join("\n")],{type:"text/csv"});
   const a=document.createElement("a");
@@ -3882,7 +4064,7 @@ function downloadAldeaTemplate(){
 </script>
 <div id="sharePopup" class="share-popup"></div>
 
-<!-- Pagina Detalle Producto -->
+<!-- Página Detalle Producto -->
 <div class="page" id="page-product">
   <div class="pd-back-bar">
     <button class="pd-back-btn" onclick="closeProductDetail()">&#8592;</button>
@@ -3910,7 +4092,7 @@ function downloadAldeaTemplate(){
 
 
 
-<!-- ── PAGINA: LOGIN / REGISTRO CLIENTE ────────────────────── -->
+<!-- ── PÁGINA: LOGIN / REGISTRO CLIENTE ────────────────────── -->
 <div class="page" id="page-client-login">
   <div class="client-wrap">
     <div class="client-card">
@@ -3924,13 +4106,13 @@ function downloadAldeaTemplate(){
       <!-- Inicio: dos opciones -->
       <div id="authView-home" class="auth-view">
         <div class="auth-switch">¿No tienes una cuenta?<a onclick="showAuthView('register')">Registrarse</a></div>
-        <div class="auth-switch">¿Ya tienes cuenta?<a onclick="showAuthView('login')">Iniciar sesion</a></div>
+        <div class="auth-switch">¿Ya tienes cuenta?<a onclick="showAuthView('login')">Iniciar sesión</a></div>
       </div>
 
       <!-- Registrarse: 2 opciones -->
       <div id="authView-register" class="auth-view" style="display:none">
         <div class="auth-title">Registrarse</div>
-        <button class="social-login-btn" onclick="showAuthView('reg-email')">✉️ Continuar con correo electronico</button>
+        <button class="social-login-btn" onclick="showAuthView('reg-email')">✉️ Continuar con correo electrónico</button>
         <button class="social-login-btn google-btn" onclick="clientLoginGoogle()">
           <svg viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
           Continuar con Google
@@ -3942,18 +4124,19 @@ function downloadAldeaTemplate(){
       <div id="authView-reg-email" class="auth-view" style="display:none">
         <div class="auth-title">Crear cuenta con correo</div>
         <div class="form-group"><label>Nombre completo</label><input type="text" id="clientRegName" placeholder="Tu nombre"></div>
-        <div class="form-group"><label>Nombre de usuario</label><input type="text" id="clientRegUser" placeholder="ej: juan_perez" autocapitalize="none" autocomplete="username"><div class="auth-hint">Con este nombre podras iniciar sesion despues. 3 a 20 letras, numeros, guion o guion bajo.</div></div>
-        <div class="form-group"><label>Correo electronico</label><input type="email" id="clientRegEmail" placeholder="tu@correo.com"></div>
-        <div class="form-group"><label>Contraseña</label><input type="password" id="clientRegPass" placeholder="Minimo 6 caracteres"></div>
+        <div class="form-group"><label>Nombre de usuario</label><input type="text" id="clientRegUser" placeholder="ej: juan_perez" autocapitalize="none" autocomplete="username"><div class="auth-hint">Con este nombre podrás iniciar sesión después. 3 a 20 letras, números, guion o guion bajo.</div></div>
+        <div class="form-group"><label>Correo electrónico</label><input type="email" id="clientRegEmail" placeholder="tu@correo.com"></div>
+        <div class="form-group"><label>Contraseña</label><div class="pass-wrap"><input type="password" id="clientRegPass" placeholder="Mínimo 6 caracteres" autocomplete="new-password"><button type="button" class="pass-eye" onclick="togglePassVis(this)" aria-label="Mostrar contraseña" title="Mostrar / ocultar contraseña"><svg class="eye-open" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-shut" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></div></div>
+        <div class="form-group"><label>Confirmar contraseña</label><div class="pass-wrap"><input type="password" id="clientRegPass2" placeholder="Escribe la contraseña otra vez" autocomplete="new-password"><button type="button" class="pass-eye" onclick="togglePassVis(this)" aria-label="Mostrar contraseña" title="Mostrar / ocultar contraseña"><svg class="eye-open" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-shut" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></div></div>
         <button class="btn btn-primary" style="width:100%" onclick="clientRegister_do()">Crear Cuenta</button>
         <a class="auth-back" onclick="showAuthView('register')">← Volver</a>
       </div>
 
-      <!-- Iniciar sesion: 3 opciones -->
+      <!-- Iniciar sesión: 3 opciones -->
       <div id="authView-login" class="auth-view" style="display:none">
-        <div class="auth-title">Iniciar sesion</div>
+        <div class="auth-title">Iniciar sesión</div>
         <button class="social-login-btn" onclick="showAuthView('login-user')">👤 Continuar con nombre de usuario</button>
-        <button class="social-login-btn" onclick="showAuthView('login-email')">✉️ Continuar con correo electronico</button>
+        <button class="social-login-btn" onclick="showAuthView('login-email')">✉️ Continuar con correo electrónico</button>
         <button class="social-login-btn google-btn" onclick="clientLoginGoogle()">
           <svg viewBox="0 0 24 24"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
           Continuar con Google
@@ -3961,21 +4144,21 @@ function downloadAldeaTemplate(){
         <a class="auth-back" onclick="showAuthView('home')">← Volver</a>
       </div>
 
-      <!-- Iniciar sesion con nombre de usuario -->
+      <!-- Iniciar sesión con nombre de usuario -->
       <div id="authView-login-user" class="auth-view" style="display:none">
-        <div class="auth-title">Iniciar sesion con tu nombre de usuario</div>
+        <div class="auth-title">Iniciar sesión con tu nombre de usuario</div>
         <div class="form-group"><label>Nombre de usuario</label><input type="text" id="clientLoginUser" placeholder="tu nombre de usuario" autocapitalize="none" autocomplete="username" onkeydown="if(event.key==='Enter')clientLoginUser_do()"></div>
-        <div class="form-group"><label>Contraseña</label><input type="password" id="clientLoginUserPass" placeholder="••••••••" onkeydown="if(event.key==='Enter')clientLoginUser_do()"></div>
+        <div class="form-group"><label>Contraseña</label><div class="pass-wrap"><input type="password" id="clientLoginUserPass" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')clientLoginUser_do()"><button type="button" class="pass-eye" onclick="togglePassVis(this)" aria-label="Mostrar contraseña" title="Mostrar / ocultar contraseña"><svg class="eye-open" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-shut" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></div></div>
         <button class="btn btn-primary" style="width:100%;margin-bottom:0.8rem" onclick="clientLoginUser_do()">Ingresar</button>
         <button class="btn btn-ghost" style="width:100%;font-size:0.88rem" onclick="clientForgotPassUser()">¿Olvidaste tu contraseña?</button>
         <a class="auth-back" onclick="showAuthView('login')">← Volver</a>
       </div>
 
-      <!-- Iniciar sesion con correo -->
+      <!-- Iniciar sesión con correo -->
       <div id="authView-login-email" class="auth-view" style="display:none">
-        <div class="auth-title">Iniciar sesion con tu correo</div>
-        <div class="form-group"><label>Correo electronico</label><input type="email" id="clientLoginEmail" placeholder="tu@correo.com" onkeydown="if(event.key==='Enter')clientLoginEmail_do()"></div>
-        <div class="form-group"><label>Contraseña</label><input type="password" id="clientLoginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter')clientLoginEmail_do()"></div>
+        <div class="auth-title">Iniciar sesión con tu correo</div>
+        <div class="form-group"><label>Correo electrónico</label><input type="email" id="clientLoginEmail" placeholder="tu@correo.com" onkeydown="if(event.key==='Enter')clientLoginEmail_do()"></div>
+        <div class="form-group"><label>Contraseña</label><div class="pass-wrap"><input type="password" id="clientLoginPass" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')clientLoginEmail_do()"><button type="button" class="pass-eye" onclick="togglePassVis(this)" aria-label="Mostrar contraseña" title="Mostrar / ocultar contraseña"><svg class="eye-open" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-shut" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></div></div>
         <button class="btn btn-primary" style="width:100%;margin-bottom:0.8rem" onclick="clientLoginEmail_do()">Ingresar</button>
         <button class="btn btn-ghost" style="width:100%;font-size:0.88rem" onclick="clientForgotPass()">¿Olvidaste tu contraseña?</button>
         <a class="auth-back" onclick="showAuthView('login')">← Volver</a>
@@ -3984,7 +4167,7 @@ function downloadAldeaTemplate(){
   </div>
 </div>
 
-<!-- ── PAGINA: DASHBOARD CLIENTE ───────────────────────────── -->
+<!-- ── PÁGINA: DASHBOARD CLIENTE ───────────────────────────── -->
 <div class="page" id="page-client-dashboard">
   <div class="client-dashboard">
     <div class="client-profile-bar">
@@ -4005,7 +4188,7 @@ function downloadAldeaTemplate(){
     </div>
     <div class="client-panel" id="cdash-addresses">
       <div id="clientAddressList"></div>
-      <button class="btn btn-primary" style="width:100%;margin-top:0.5rem" onclick="toggleAddAddressForm()">+ Agregar Nueva Direccion</button>
+      <button class="btn btn-primary" style="width:100%;margin-top:0.5rem" onclick="toggleAddAddressForm()">+ Agregar Nueva Dirección</button>
       <div class="add-address-form" id="addAddressForm">
         <h4 style="margin:0 0 1rem;font-family:'Crimson Pro'">Nueva Direccion</h4>
         <div class="form-group"><label>Alias (ej: Casa, Trabajo)</label><input type="text" id="addrAlias" placeholder="Casa"></div>
@@ -4023,8 +4206,8 @@ function downloadAldeaTemplate(){
             <button type="button" class="btn btn-ghost" style="white-space:nowrap" onclick="confirmClientNewMun()">Agregar</button>
           </div>
         </div>
-        <div class="form-group"><label>Direccion exacta</label><input type="text" id="addrDetail" placeholder="Calle, colonia, numero..."></div>
-        <div class="form-group"><label>Telefono de contacto</label><input type="text" id="addrPhone" placeholder="502 XXXX XXXX"></div>
+        <div class="form-group"><label>Dirección exacta</label><input type="text" id="addrDetail" placeholder="Calle, colonia, número..."></div>
+        <div class="form-group"><label>Teléfono de contacto</label><input type="text" id="addrPhone" placeholder="502 XXXX XXXX"></div>
         <div style="display:flex;gap:0.8rem">
           <button class="btn btn-save" style="flex:1" onclick="saveClientAddress()">Guardar</button>
           <button class="btn btn-ghost" onclick="toggleAddAddressForm()">Cancelar</button>
@@ -4033,15 +4216,15 @@ function downloadAldeaTemplate(){
     </div>
     <div class="client-panel" id="cdash-profile">
       <div class="settings-card" style="max-width:100%;margin:0">
-        <h4>Informacion Personal</h4>
+        <h4>Información Personal</h4>
         <div class="form-group"><label>Nombre</label><input type="text" id="profileName" placeholder="Tu nombre"></div>
         <div class="form-group"><label>Correo</label><input type="email" id="profileEmail" placeholder="" readonly style="background:var(--bg);color:var(--text-muted)"></div>
-        <div class="form-group" id="profileUserBox" style="display:none"><label>Nombre de usuario</label><input type="text" id="profileUsername" placeholder="ej: juan_perez" autocapitalize="none"><button type="button" class="btn btn-ghost" id="profileUserBtn" style="margin-top:0.5rem;font-size:0.85rem" onclick="saveClientUsername()">Guardar nombre de usuario</button><div class="auth-hint">Con este nombre podras iniciar sesion. Una vez guardado no se puede cambiar.</div></div>
-        <div class="form-group"><label>Telefono</label><input type="text" id="profilePhone" placeholder="502 XXXX XXXX"></div>
+        <div class="form-group" id="profileUserBox" style="display:none"><label>Nombre de usuario</label><input type="text" id="profileUsername" placeholder="ej: juan_perez" autocapitalize="none"><button type="button" class="btn btn-ghost" id="profileUserBtn" style="margin-top:0.5rem;font-size:0.85rem" onclick="saveClientUsername()">Guardar nombre de usuario</button><div class="auth-hint">Con este nombre podrás iniciar sesión. Una vez guardado no se puede cambiar.</div></div>
+        <div class="form-group"><label>Teléfono</label><input type="text" id="profilePhone" placeholder="502 XXXX XXXX"></div>
         <button class="btn btn-save" onclick="saveClientProfile()">Guardar Cambios</button>
         <div class="danger-zone">
           <h4>Eliminar mi cuenta</h4>
-          <p>Se borraran tu cuenta, tus direcciones guardadas y tus reseñas. Tus pedidos ya realizados quedan registrados en la tienda. Si mas adelante quieres volver, podras registrarte o iniciar sesion de nuevo.</p>
+          <p>Se borrarán tu cuenta, tus direcciones guardadas y tus reseñas. Tus pedidos ya realizados quedan registrados en la tienda. Si más adelante quieres volver, podrás registrarte o iniciar sesión de nuevo.</p>
           <button type="button" class="btn" style="background:#dc2626;color:#fff" onclick="clientDeleteAccount()">🗑 Eliminar mi cuenta definitivamente</button>
         </div>
       </div>
@@ -4119,7 +4302,7 @@ if(_origSwitch)window.switchAdminTab=function(tab,el){_origSwitch(tab,el);if(tab
 
 <script>
 // ══════════════════════════════════════════════════════════════
-//  SECCION CLIENTE — Login, Registro, Dashboard
+//  SECCIÓN CLIENTE — Login, Registro, Dashboard
 // ══════════════════════════════════════════════════════════════
 let _client = null;
 
@@ -4131,7 +4314,7 @@ document.addEventListener("DOMContentLoaded", () => {
     _client = { uid: user.uid, name: user.displayName||"", email: user.email, photo: user.photoURL||"" };
     localStorage.setItem("lx_client_session", JSON.stringify(_client));
     updateClientNavbar();
-    // Solo abrir "Mi cuenta" si el cliente acaba de iniciar sesion (no al restaurar la sesion)
+    // Solo abrir "Mi cuenta" si el cliente acaba de iniciar sesión (no al restaurar la sesión)
     if (document.querySelector("#page-client-login.active")) {
       showPage("client-dashboard");
       loadClientDashboard();
@@ -4218,9 +4401,9 @@ async function clientLoginEmail_do() {
     localStorage.setItem("lx_client_session", JSON.stringify(_client));
     updateClientNavbar(); showPage("client-dashboard"); loadClientDashboard();
   } else {
-    const msgs = {"auth/user-not-found":"No existe una cuenta con ese correo.","auth/wrong-password":"Contraseña incorrecta.","auth/invalid-email":"Correo no valido.","auth/too-many-requests":"Demasiados intentos. Intenta mas tarde.","auth/invalid-credential":"Correo o contraseña incorrectos."};
+    const msgs = {"auth/user-not-found":"No existe una cuenta con ese correo.","auth/wrong-password":"Contraseña incorrecta.","auth/invalid-email":"Correo no válido.","auth/too-many-requests":"Demasiados intentos. Intenta más tarde.","auth/invalid-credential":"Correo o contraseña incorrectos."};
     const code = res.err.match(/\(([^)]+)\)/)?.[1] || "";
-    setClientError(msgs[code] || "Error al iniciar sesion. Verifica tus datos.");
+    setClientError(msgs[code] || "Error al iniciar sesión. Verifica tus datos.");
   }
 }
 
@@ -4229,10 +4412,12 @@ async function clientRegister_do() {
   const username = _normUser(document.getElementById("clientRegUser").value);
   const email = document.getElementById("clientRegEmail").value.trim();
   const pass  = document.getElementById("clientRegPass").value;
+  const pass2 = document.getElementById("clientRegPass2").value;
   if (!name)  { setClientError("Ingresa tu nombre."); return; }
-  if (!_validUser(username)) { setClientError("El nombre de usuario debe tener de 3 a 20 letras, numeros, guion o guion bajo (sin espacios)."); return; }
+  if (!_validUser(username)) { setClientError("El nombre de usuario debe tener de 3 a 20 letras, números, guion o guion bajo (sin espacios)."); return; }
   if (!email) { setClientError("Ingresa tu correo."); return; }
   if (pass.length < 6) { setClientError("La contraseña debe tener al menos 6 caracteres."); return; }
+  if (pass !== pass2) { setClientError("Las contraseñas no coinciden. Escríbelas igual en ambos campos."); return; }
   setClientError("");
   const res = await window._clientAuth.register(email, pass, name, username);
   if (res.ok) {
@@ -4247,15 +4432,26 @@ async function clientRegister_do() {
     loadClientDashboard();
   } else {
     const msgs = {
-      "auth/email-already-in-use": "Ya existe una cuenta con ese correo. Inicia sesion.",
-      "auth/invalid-email": "Correo no valido.",
-      "auth/weak-password": "La contraseña es muy debil.",
-      "username-taken": "Ese nombre de usuario ya esta en uso. Elige otro.",
+      "auth/email-already-in-use": "Ya existe una cuenta con ese correo. Inicia sesión.",
+      "auth/invalid-email": "Correo no válido.",
+      "auth/weak-password": "La contraseña es muy débil.",
+      "username-taken": "Ese nombre de usuario ya está en uso. Elige otro.",
       "username-error": "No se pudo guardar el nombre de usuario. Intenta con otro."
     };
     const code = res.code || ((res.err || "").match(/\(([^)]+)\)/)?.[1]) || "";
     setClientError(msgs[code] || "Error al crear la cuenta.");
   }
+}
+
+// Mostrar / ocultar contraseña (ojo tachado = oculta, al presionar se muestra y el ojo se abre)
+function togglePassVis(btn) {
+  const input = btn.parentElement.querySelector("input");
+  if (!input) return;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  btn.querySelector(".eye-open").style.display = show ? "" : "none";
+  btn.querySelector(".eye-shut").style.display = show ? "none" : "";
+  btn.setAttribute("aria-label", show ? "Ocultar contraseña" : "Mostrar contraseña");
 }
 
 async function clientLoginGoogle() {
@@ -4269,11 +4465,11 @@ async function clientLoginGoogle() {
     updateClientNavbar(); showPage("client-dashboard"); loadClientDashboard();
   } else if (!res.err.includes("popup-closed")) {
     const c = res.code || "";
-    let m = "No se pudo iniciar sesion con Google.";
-    if (c === "auth/unauthorized-domain") m = "Este sitio no esta autorizado para iniciar sesion con Google. El administrador debe agregarlo en Firebase → Authentication → Configuracion → Dominios autorizados.";
-    else if (c === "auth/operation-not-allowed") m = "El inicio de sesion con Google no esta activado. El administrador debe activarlo en Firebase → Authentication → Metodo de acceso.";
-    else if (c === "auth/popup-blocked") m = "Tu navegador bloqueo la ventana de Google. Permite las ventanas emergentes e intenta de nuevo.";
-    else if (c === "auth/network-request-failed") m = "Sin conexion. Revisa tu internet e intenta de nuevo.";
+    let m = "No se pudo iniciar sesión con Google.";
+    if (c === "auth/unauthorized-domain") m = "Este sitio no está autorizado para iniciar sesión con Google. El administrador debe agregarlo en Firebase → Authentication → Configuración → Dominios autorizados.";
+    else if (c === "auth/operation-not-allowed") m = "El inicio de sesión con Google no está activado. El administrador debe activarlo en Firebase → Authentication → Método de acceso.";
+    else if (c === "auth/popup-blocked") m = "Tu navegador bloqueó la ventana de Google. Permite las ventanas emergentes e intenta de nuevo.";
+    else if (c === "auth/network-request-failed") m = "Sin conexión. Revisa tu internet e intenta de nuevo.";
     setClientError(m + (c ? " (" + c + ")" : ""));
   }
 }
@@ -4287,7 +4483,7 @@ async function clientLoginFacebook() {
     localStorage.setItem("lx_client_session", JSON.stringify(_client));
     if (window._fb && window._fb.ready()) window._fb.saveCustomerProfile(res.user.uid, { name: _client.name, email: _client.email, phone: "" });
     updateClientNavbar(); showPage("client-dashboard"); loadClientDashboard();
-  } else { if (!res.err.includes("popup-closed")) setClientError("No se pudo iniciar sesion con Facebook."); }
+  } else { if (!res.err.includes("popup-closed")) setClientError("No se pudo iniciar sesión con Facebook."); }
 }
 
 async function clientForgotPass() {
@@ -4295,7 +4491,7 @@ async function clientForgotPass() {
   if (!email) { setClientError("Ingresa tu correo primero para restablecer tu contraseña."); return; }
   const res = await window._clientAuth.resetPassword(email);
   if (res.ok) { setClientError(""); toast("Te enviamos un correo para restablecer tu contraseña.", "success"); }
-  else setClientError("No se pudo enviar el correo. Verifica la direccion.");
+  else setClientError("No se pudo enviar el correo. Verifica la dirección.");
 }
 
 function clientLogout() {
@@ -4304,7 +4500,7 @@ function clientLogout() {
   window._clientAuth?.logout();
   updateClientNavbar();
   showPage("shop");
-  toast("Sesion cerrada", "success");
+  toast("Sesión cerrada", "success");
 }
 
 function loadClientDashboard() {
@@ -4344,7 +4540,7 @@ async function loadClientOrders() {
     clientOrders = orders.filter(o => (o.customer?.contact||"").toLowerCase().includes(emailLower) || (emailLower && (o.customer?.name||"").toLowerCase() === nameLower));
   }
   if (!clientOrders.length) {
-    container.innerHTML = `<div style="text-align:center;padding:3rem 1rem;color:var(--text-muted)"><div style="font-size:3.5rem;margin-bottom:1rem">📦</div><p style="font-weight:700;font-size:1.05rem;color:var(--dark)">Aun no tienes pedidos</p><p style="font-size:0.9rem;margin-bottom:1.5rem">Tus compras apareceran aqui</p><button class="btn btn-primary" onclick="showPage(\'shop\')">Ver Catalogo</button></div>`;
+    container.innerHTML = `<div style="text-align:center;padding:3rem 1rem;color:var(--text-muted)"><div style="font-size:3.5rem;margin-bottom:1rem">📦</div><p style="font-weight:700;font-size:1.05rem;color:var(--dark)">Aún no tienes pedidos</p><p style="font-size:0.9rem;margin-bottom:1.5rem">Tus compras aparecerán aquí</p><button class="btn btn-primary" onclick="showPage(\'shop\')">Ver Catálogo</button></div>`;
     return;
   }
   const sorted = [...clientOrders].sort((a,b) => b.date - a.date);
@@ -4352,7 +4548,7 @@ async function loadClientOrders() {
   const statusColor = { "Pendiente":"var(--orange)","En Proceso":"var(--accent)","Empacado":"#0891b2","Entregado a Paquetería":"#db2777","Entregado a Repartidor":"#65a30d","En Ruta":"#3b82f6","Entregado":"var(--green)","Cancelado":"var(--red)" };
   container.innerHTML = sorted.map(o => {
     const date = new Date(o.date).toLocaleDateString("es-GT",{year:"numeric",month:"short",day:"numeric"});
-    const itemsText = (o.items||[]).slice(0,2).map(i => i.name + " x" + i.qty).join(", ") + ((o.items||[]).length > 2 ? ` y ${o.items.length-2} mas` : "");
+    const itemsText = (o.items||[]).slice(0,2).map(i => i.name + " x" + i.qty).join(", ") + ((o.items||[]).length > 2 ? ` y ${o.items.length-2} más` : "");
     const color = statusColor[o.status] || "var(--text-muted)";
     return `<div class="client-order-card" onclick="clientTrackOrder(\'${o.id}\')"><div class="client-order-top"><div><div class="client-order-id">Pedido #${o.id}</div><div class="client-order-date">${date}</div></div><span class="status-badge ${(o.status||"").replace(/ /g,"")}" style="background:${color}20;color:${color};border:1px solid ${color}40">${o.status||"Pendiente"}</span></div><div class="client-order-items">${itemsText||"Sin detalles"}</div><div style="display:flex;justify-content:space-between;align-items:center"><div class="client-order-total">Q${(o.total||0).toFixed(2)}</div><span style="font-size:0.82rem;color:var(--accent);font-weight:600">Ver estado →</span></div>${clientOrderActions(o)}</div>`;
   }).join("");
@@ -4371,7 +4567,7 @@ async function loadClientAddresses() {
   if (window._fb && window._fb.ready()) { try { addrs = await window._fb.getCustomerAddresses(_client.uid); } catch(e) {} }
   if (!addrs.length) { const saved = localStorage.getItem("lx_client_addresses_" + _client.uid); if (saved) try { addrs = JSON.parse(saved); } catch(e) {} }
   if (!addrs.length) { container.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-muted)"><div style="font-size:2.5rem;margin-bottom:0.8rem">📍</div><p style="font-weight:600">No tienes direcciones guardadas</p></div>`; return; }
-  container.innerHTML = addrs.map(a => `<div class="client-address-card"><div style="flex:1"><div class="client-address-label">📍 ${a.alias||"Direccion"}</div><div class="client-address-detail">${[a.dept,a.mun,a.detail].filter(Boolean).join(", ")}</div>${a.phone?`<div style="font-size:0.82rem;color:var(--accent);margin-top:0.3rem">📞 ${a.phone}</div>`:""}</div><button class="btn-address-del" onclick="deleteClientAddress(\'${a._key}\')" title="Eliminar">🗑</button></div>`).join("");
+  container.innerHTML = addrs.map(a => `<div class="client-address-card"><div style="flex:1"><div class="client-address-label">📍 ${a.alias||"Dirección"}</div><div class="client-address-detail">${[a.dept,a.mun,a.detail].filter(Boolean).join(", ")}</div>${a.phone?`<div style="font-size:0.82rem;color:var(--accent);margin-top:0.3rem">📞 ${a.phone}</div>`:""}</div><button class="btn-address-del" onclick="deleteClientAddress(\'${a._key}\')" title="Eliminar">🗑</button></div>`).join("");
 }
 
 function toggleAddAddressForm() {
@@ -4453,7 +4649,7 @@ function loadClientMunicipios() { onClientDeptChange(); }
 
 async function saveClientAddress() {
   if (!_client) return;
-  const alias  = document.getElementById("addrAlias").value.trim() || "Direccion";
+  const alias  = document.getElementById("addrAlias").value.trim() || "Dirección";
   const dept   = document.getElementById("addrDept").value;
   const mun    = document.getElementById("addrMun").value;
   const detail = document.getElementById("addrDetail").value.trim();
@@ -4463,7 +4659,7 @@ async function saveClientAddress() {
   const addr = { alias, dept, mun, detail, phone, createdAt: Date.now() };
   if (window._fb && window._fb.ready()) { const key = await window._fb.saveCustomerAddress(_client.uid, null, addr); addr._key = key; }
   else { addr._key = "addr_" + Date.now(); const saved = JSON.parse(localStorage.getItem("lx_client_addresses_" + _client.uid) || "[]"); saved.push(addr); localStorage.setItem("lx_client_addresses_" + _client.uid, JSON.stringify(saved)); }
-  toast("Direccion guardada", "success");
+  toast("Dirección guardada", "success");
   toggleAddAddressForm();
   ["addrAlias","addrDetail","addrPhone"].forEach(id => { const el=document.getElementById(id); if(el) el.value=""; });
   document.getElementById("addrDept").value = "";
@@ -4474,10 +4670,10 @@ async function saveClientAddress() {
 
 async function deleteClientAddress(key) {
   if (!_client || !key) return;
-  if (!confirm("¿Eliminar esta direccion?")) return;
+  if (!confirm("¿Eliminar esta dirección?")) return;
   if (window._fb && window._fb.ready()) await window._fb.deleteCustomerAddress(_client.uid, key);
   else { const saved = JSON.parse(localStorage.getItem("lx_client_addresses_" + _client.uid) || "[]"); localStorage.setItem("lx_client_addresses_" + _client.uid, JSON.stringify(saved.filter(a => a._key !== key))); }
-  toast("Direccion eliminada", "success");
+  toast("Dirección eliminada", "success");
   loadClientAddresses();
 }
 
@@ -4496,21 +4692,21 @@ async function loadClientUsername() {
 async function saveClientUsername() {
   if (!_client) return;
   const u = _normUser(document.getElementById("profileUsername").value);
-  if (!_validUser(u)) { toast("Usa de 3 a 20 letras, numeros, guion o guion bajo (sin espacios)", "error"); return; }
+  if (!_validUser(u)) { toast("Usa de 3 a 20 letras, números, guion o guion bajo (sin espacios)", "error"); return; }
   const res = await window._clientAuth.claimUsername(u);
   if (res.ok) { toast("Nombre de usuario guardado ✓", "success"); loadClientUsername(); }
-  else if (res.code === "taken") toast("Ese nombre de usuario ya esta en uso", "error");
+  else if (res.code === "taken") toast("Ese nombre de usuario ya está en uso", "error");
   else toast("No se pudo guardar el nombre de usuario", "error");
 }
 async function clientDeleteAccount() {
   if (!_client) return;
-  if (!confirm("¿Eliminar tu cuenta definitivamente?\n\nSe borraran tu cuenta, tus direcciones guardadas y tus reseñas.\nNo se puede deshacer.")) return;
+  if (!confirm("¿Eliminar tu cuenta definitivamente?\n\nSe borrarán tu cuenta, tus direcciones guardadas y tus reseñas.\nNo se puede deshacer.")) return;
   const typed = prompt("Para confirmar, escribe ELIMINAR");
-  if (!typed || typed.trim().toUpperCase() !== "ELIMINAR") { toast("No se elimino tu cuenta", "error"); return; }
+  if (!typed || typed.trim().toUpperCase() !== "ELIMINAR") { toast("No se eliminó tu cuenta", "error"); return; }
   let password = "";
   if (window._clientAuth.hasPassword && window._clientAuth.hasPassword()) {
     password = prompt("Escribe tu contraseña para confirmar");
-    if (!password) { toast("No se elimino tu cuenta", "error"); return; }
+    if (!password) { toast("No se eliminó tu cuenta", "error"); return; }
   }
   toast("Eliminando tu cuenta...", "success");
   const res = await window._clientAuth.deleteAccount(password);
@@ -4520,16 +4716,16 @@ async function clientDeleteAccount() {
     localStorage.removeItem("lx_my_orders");
     updateClientNavbar();
     showPage("shop");
-    toast("Tu cuenta fue eliminada. Cuando quieras puedes registrarte o iniciar sesion de nuevo.", "success");
+    toast("Tu cuenta fue eliminada. Cuando quieras puedes registrarte o iniciar sesión de nuevo.", "success");
     return;
   }
   const msgs = {
     "auth/wrong-password": "Contraseña incorrecta.",
     "auth/invalid-credential": "Contraseña incorrecta.",
-    "auth/popup-closed-by-user": "Cancelaste la confirmacion con Google.",
-    "auth/requires-recent-login": "Por seguridad, cierra sesion, vuelve a entrar e intentalo de nuevo.",
-    "no-user": "Vuelve a iniciar sesion e intentalo de nuevo.",
-    "admin": "Esta cuenta no se puede eliminar aqui."
+    "auth/popup-closed-by-user": "Cancelaste la confirmación con Google.",
+    "auth/requires-recent-login": "Por seguridad, cierra sesión, vuelve a entrar e inténtalo de nuevo.",
+    "no-user": "Vuelve a iniciar sesión e inténtalo de nuevo.",
+    "admin": "Esta cuenta no se puede eliminar aquí."
   };
   toast(msgs[res.code] || "No se pudo eliminar la cuenta. Intenta de nuevo.", "error");
 }
@@ -4551,12 +4747,12 @@ function openLogoPreview() {
   const heroLogo = document.getElementById("heroLogo");
 
   // Usar siempre el link de logotipo configurado en Ajustes (storeSettings.logo).
-  // Si por alguna razon aun no esta cargado, usar el src actual del logo del hero como respaldo.
+  // Si por alguna razón aún no está cargado, usar el src actual del logo del hero como respaldo.
   const logoUrl = (typeof storeSettings !== "undefined" && storeSettings.logo) ? storeSettings.logo : (heroLogo ? heroLogo.src : "");
 
   if (logoUrl) {
     // Navegar directamente al enlace de la imagen en la misma pestaña,
-    // asi el URL del navegador muestra el link real de la imagen.
+    // así el URL del navegador muestra el link real de la imagen.
     window.location.href = logoUrl;
   }
 }
@@ -4612,7 +4808,7 @@ function _myOrdersSave(m){ try{ localStorage.setItem("lx_my_orders",JSON.stringi
 function rememberMyOrder(o,key){
   if(!o||!o.id||!key) return;
   const m=_myOrdersLoad(), prev=m[o.id]||{};
-  m[o.id]={ key:key, customerUid:o.customerUid||prev.customerUid||"", payKey:(o.payment&&o.payment.key)||prev.payKey||"",
+  m[o.id]={ key:key, customerUid:o.customerUid||prev.customerUid||"", sellerCode:o.sellerCode||prev.sellerCode||"", payKey:(o.payment&&o.payment.key)||prev.payKey||"",
     voucher:o.comprobante||prev.voucher||"", items:(o.items||[]).map(function(i){return {id:i.id,qty:i.qty};}) };
   _myOrdersSave(m);
 }
@@ -4625,8 +4821,8 @@ function _refreshOrderViews(){
   try{ if(typeof renderShop==="function") renderShop(); }catch(e){}
 }
 
-// Ajusta el stock local con el valor REAL que quedo en Firebase (nunca suma de nuevo:
-// cancelOrder ya devolvio el stock en la base de datos y el listener en vivo ya lo trajo)
+// Ajusta el stock local con el valor REAL que quedó en Firebase (nunca suma de nuevo:
+// cancelOrder ya devolvió el stock en la base de datos y el listener en vivo ya lo trajo)
 function _applyRestoredStock(items,ns){
   if(!ns) return;
   items.forEach(function(it){
@@ -4641,14 +4837,14 @@ async function cancelMyOrder(id,ev){
   let mo=getMyOrder(id);
   if(!mo&&window._lastOrderKeyPromise){ try{ await window._lastOrderKeyPromise; }catch(e){} mo=getMyOrder(id); }
   if(!mo||!mo.key){ toast("No encontramos este pedido en tu dispositivo. Contacta a la tienda.","error"); return; }
-  if(!confirm("¿Cancelar tu pedido #"+id+"?\nLos productos volveran al inventario.")) return;
+  if(!confirm("¿Cancelar tu pedido #"+id+"?\nLos productos volverán al inventario.")) return;
   const items=(mo.items||[]).map(function(i){ const p=products.find(function(x){return x.id===i.id;}); return {id:i.id,qty:i.qty,pkey:(p&&p._key)||null}; });
   let _ns=null;
   try{
-    _ns=await window._fb.cancelOrder({id:Number(id),_key:mo.key,customerUid:mo.customerUid||"",items:items,restore:true});
+    _ns=await window._fb.cancelOrder({id:Number(id),_key:mo.key,customerUid:mo.customerUid||"",sellerCode:mo.sellerCode||"",items:items,restore:true});
   }catch(e){
     console.warn("cancelOrder:",e);
-    toast("No se pudo cancelar. Si el pedido ya esta en proceso, comunicate con la tienda.","error"); return;
+    toast("No se pudo cancelar. Si el pedido ya está en proceso, comunícate con la tienda.","error"); return;
   }
   _applyRestoredStock(items,_ns);
   try{ localStorage.setItem("lx_products",JSON.stringify(products)); }catch(e){}
@@ -4659,7 +4855,7 @@ async function cancelMyOrder(id,ev){
   _refreshOrderViews();
 }
 
-// ── Comprobante de pago (deposito / transferencia) ──
+// ── Comprobante de pago (depósito / transferencia) ──
 let _voucherTargetId=null;
 function pickVoucher(id,camera,ev){
   if(ev&&ev.stopPropagation) ev.stopPropagation();
@@ -4699,15 +4895,15 @@ function payPanelHTML(id,payKey){
   if(payKey!=="transfer"&&payKey!=="deposit") return "";
   const pm=getPaymentMethods(), m=pm[payKey]||{}, mo=getMyOrder(id)||{};
   let h="<div class='pay-panel'><div class='pay-panel-title'>"+(m.icon||"")+" "+_ordEsc(m.label||"")+"</div>";
-  h+="<div class='pay-panel-hint'>"+(payKey==="deposit"?"Realiza tu deposito y sube aqui la foto de tu boleta.":"Realiza tu transferencia y sube aqui tu comprobante.")+"</div>";
+  h+="<div class='pay-panel-hint'>"+(payKey==="deposit"?"Realiza tu depósito y sube aquí la foto de tu boleta.":"Realiza tu transferencia y sube aquí tu comprobante.")+"</div>";
   if(m.desc) h+="<div class='pay-panel-desc'>"+_ordEsc(m.desc).replace(/\n/g,"<br>")+"</div>";
   if(payKey==="transfer"){
-    if(m.qr) h+="<div class='pay-qr'><img src='"+_ordEsc(m.qr)+"' alt='Codigo QR para transferir'><a href='"+_ordEsc(m.qr)+"' target='_blank' rel='noopener'>Abrir QR en grande</a><small>Escanealo con la app de tu banco o toma una captura de pantalla.</small></div>";
+    if(m.qr) h+="<div class='pay-qr'><img src='"+_ordEsc(m.qr)+"' alt='Código QR para transferir'><a href='"+_ordEsc(m.qr)+"' target='_blank' rel='noopener'>Abrir QR en grande</a><small>Escanéalo con la app de tu banco o toma una captura de pantalla.</small></div>";
     if(m.link) h+="<a class='pay-btn pay-bank' href='"+_ordEsc(m.link)+"' target='_blank' rel='noopener'>🏦 Ir al banco para transferir</a>";
   }
   if(mo.voucher) h+="<div class='pay-done'>✅ Comprobante enviado <a href='"+_ordEsc(mo.voucher)+"' target='_blank' rel='noopener'>Ver</a></div>";
   h+="<div class='pay-upload'><button type='button' class='pay-btn' onclick='pickVoucher("+id+",true,event)'>📷 Tomar foto</button>"+
-     "<button type='button' class='pay-btn pay-alt' onclick='pickVoucher("+id+",false,event)'>🖼 "+(mo.voucher?"Cambiar comprobante":"Subir de galeria")+"</button></div></div>";
+     "<button type='button' class='pay-btn pay-alt' onclick='pickVoucher("+id+",false,event)'>🖼 "+(mo.voucher?"Cambiar comprobante":"Subir de galería")+"</button></div></div>";
   return h;
 }
 function renderSuccessPayActions(order){
@@ -4715,7 +4911,7 @@ function renderSuccessPayActions(order){
   window._successOrderId=order.id;
   const payKey=order.payment&&order.payment.key;
   box.innerHTML=payPanelHTML(order.id,payKey)+
-    "<button type='button' class='co-btn co-danger' style='width:100%;margin-top:0.4rem' onclick='cancelMyOrder("+order.id+",event)'>🗑 Me equivoque, cancelar este pedido</button>";
+    "<button type='button' class='co-btn co-danger' style='width:100%;margin-top:0.4rem' onclick='cancelMyOrder("+order.id+",event)'>🗑 Me equivoqué, cancelar este pedido</button>";
 }
 function trackOwnerBlock(o){
   if(typeof loggedIn!=="undefined"&&loggedIn) return "";
@@ -4747,7 +4943,7 @@ function adminOrderMsg(o){
   const c=o.customer||{};
   let m="Hola "+(c.name||"")+", te escribimos de "+(storeSettings.name||"la tienda")+" sobre tu pedido #"+o.id+".\nEstado: "+o.status+".";
   if(o.trackingNote) m+="\n"+o.trackingNote;
-  if(o.trackingGuia) m+="\nGuia: "+o.trackingGuia;
+  if(o.trackingGuia) m+="\nGuía: "+o.trackingGuia;
   if(o.trackingUrl) m+="\nRastreo: "+o.trackingUrl;
   m+="\nTotal: Q"+Number(o.total||0).toFixed(2);
   return m;
@@ -4763,9 +4959,9 @@ function adminOrderDetailRow(o){
   let info="";
   if(c.address) info+="📍 "+_ordEsc(c.address)+"<br>";
   if(c.notes) info+="📝 "+_ordEsc(c.notes)+"<br>";
-  info+="Subtotal Q"+Number(o.subtotal||0).toFixed(2)+" · Envio Q"+Number(o.shipping||0).toFixed(2)+" · <strong>Total Q"+Number(o.total||0).toFixed(2)+"</strong>";
+  info+="Subtotal Q"+Number(o.subtotal||0).toFixed(2)+" · Envío Q"+Number(o.shipping||0).toFixed(2)+" · <strong>Total Q"+Number(o.total||0).toFixed(2)+"</strong>";
   const voucher=o.comprobante?"<div class='od-voucher'><strong>🧾 Comprobante de pago:</strong><br><a href='"+_ordEsc(o.comprobante)+"' target='_blank' rel='noopener'><img src='"+_ordEsc(o.comprobante)+"' alt='Comprobante'></a></div>"
-    :((o.payment&&(o.payment.key==="deposit"||o.payment.key==="transfer"))?"<div class='od-info'>🧾 Comprobante: aun no lo ha enviado</div>":"");
+    :((o.payment&&(o.payment.key==="deposit"||o.payment.key==="transfer"))?"<div class='od-info'>🧾 Comprobante: aún no lo ha enviado</div>":"");
   let acts="";
   if(contact.indexOf("@")!==-1){
     acts+="<a class='od-btn od-mail' href='mailto:"+_ordEsc(contact)+"?subject="+encodeURIComponent("Tu pedido #"+o.id+" - "+(storeSettings.name||""))+"&body="+encodeURIComponent(adminOrderMsg(o))+"'>✉️ Correo</a>";
@@ -4775,18 +4971,18 @@ function adminOrderDetailRow(o){
   acts+="<button type='button' class='od-btn od-del' onclick='adminDeleteOrder("+o.id+")'>🗑 Eliminar pedido</button>";
   return "<tr class='order-detail-row'><td colspan='8'><div class='order-detail'>"+
     "<div class='od-title'>🛒 Productos del pedido #"+o.id+"</div>"+
-    "<div class='od-table-wrap'><table class='od-table'><thead><tr><th>Codigo</th><th>Producto</th><th>Cant.</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody>"+(rows||"<tr><td colspan='5'>Sin detalle</td></tr>")+"</tbody></table></div>"+
+    "<div class='od-table-wrap'><table class='od-table'><thead><tr><th>Código</th><th>Producto</th><th>Cant.</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody>"+(rows||"<tr><td colspan='5'>Sin detalle</td></tr>")+"</tbody></table></div>"+
     "<div class='od-info'>"+info+"</div>"+voucher+"<div class='od-actions'>"+acts+"</div></div></td></tr>";
 }
 async function adminDeleteOrder(id){
   const o=orders.find(function(x){return x.id===id;}); if(!o) return;
-  if(!confirm("¿Eliminar el pedido #"+id+"?\nSe devolveran los productos al inventario y, si es el ultimo pedido, se libera su numero.")) return;
+  if(!confirm("¿Eliminar el pedido #"+id+"?\nSe devolverán los productos al inventario y, si es el último pedido, se libera su número.")) return;
   let restore=true;
   if(o.status==="Entregado") restore=confirm("Este pedido ya fue ENTREGADO.\n¿Devolver igual los productos al inventario?\n(Aceptar = devolver · Cancelar = no devolver)");
   const items=(o.items||[]).map(function(i){ const p=products.find(function(x){return x.id===i.id;}); return {id:i.id,qty:i.qty,pkey:(p&&p._key)||null}; });
   let _ns=null;
   try{
-    _ns=await window._fb.cancelOrder({id:o.id,_key:o._key,customerUid:o.customerUid||"",items:items,restore:restore});
+    _ns=await window._fb.cancelOrder({id:o.id,_key:o._key,customerUid:o.customerUid||"",sellerCode:o.sellerCode||"",items:items,restore:restore});
   }catch(e){ console.warn("deleteOrder:",e); toast("No se pudo eliminar el pedido","error"); return; }
   if(restore){
     _applyRestoredStock(items,_ns);
@@ -4803,7 +4999,7 @@ async function adminDeleteOrder(id){
 function renderTransQrPreview(){
   const url=(document.getElementById("pmTransQr")||{}).value||"";
   const box=document.getElementById("pmTransQrPreview"); if(!box) return;
-  box.innerHTML=url?"<img src='"+_ordEsc(url)+"' alt='QR' style='max-width:160px;border-radius:10px;border:1px solid var(--border);background:#fff'>":"<span style='font-size:0.85rem;color:var(--text-muted)'>Aun no hay QR</span>";
+  box.innerHTML=url?"<img src='"+_ordEsc(url)+"' alt='QR' style='max-width:160px;border-radius:10px;border:1px solid var(--border);background:#fff'>":"<span style='font-size:0.85rem;color:var(--text-muted)'>Aún no hay QR</span>";
 }
 function setTransferQrAdmin(url){
   const h=document.getElementById("pmTransQr"), u=document.getElementById("pmTransQrUrl");
@@ -4817,7 +5013,7 @@ async function onTransQrFile(input){
   try{
     const url=await _uploadFileToCloudinary(file);
     setTransferQrAdmin(url);
-    toast("QR cargado. Toca «Guardar Metodos de Pago» para confirmar.","success");
+    toast("QR cargado. Toca «Guardar Métodos de Pago» para confirmar.","success");
   }catch(e){ console.warn(e); toast("No se pudo subir el QR","error"); }
   input.value="";
 }
@@ -4832,7 +5028,7 @@ async function onTransQrFile(input){
       <button type="button" class="btn btn-ghost" onclick="showReviewComment()">💬 Agregar comentario</button>
     </div>
     <div id="rvCommentBox" style="display:none">
-      <textarea id="rvComment" maxlength="500" placeholder="Cuentanos que te parecio el producto (opcional)"></textarea>
+      <textarea id="rvComment" maxlength="500" placeholder="Cuéntanos qué te pareció el producto (opcional)"></textarea>
       <div class="rv-photo-row">
         <label for="rvPhoto" class="btn btn-ghost" style="cursor:pointer">📷 Agregar foto</label>
         <input type="file" id="rvPhoto" accept="image/*" style="display:none" onchange="onReviewPhoto(this)">
@@ -4924,7 +5120,7 @@ function setReviewStars(n) { _rvStars = n; renderBigStars(); }
 function openReviewForm(pid, stars, ev) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
   if (typeof _client === "undefined" || !_client) {
-    toast("Inicia sesion para dejar tu reseña", "error");
+    toast("Inicia sesión para dejar tu reseña", "error");
     closeReviewsList();
     showPage("client-login");
     return;
@@ -4968,11 +5164,11 @@ function clearReviewPhoto() {
 
 async function submitReview(withComment) {
   if (_rvSending) return;
-  if (typeof _client === "undefined" || !_client) { toast("Inicia sesion para dejar tu reseña", "error"); return; }
+  if (typeof _client === "undefined" || !_client) { toast("Inicia sesión para dejar tu reseña", "error"); return; }
   if (!_rvStars) { toast("Selecciona las estrellas", "error"); return; }
   const p = products.find(function (x) { return x.id === _rvPid; });
   if (!p) return;
-  if (!(window._fb && window._fb.ready && window._fb.ready())) { toast("Sin conexion. Intenta de nuevo", "error"); return; }
+  if (!(window._fb && window._fb.ready && window._fb.ready())) { toast("Sin conexión. Intenta de nuevo", "error"); return; }
   _rvSending = true;
   const btn = document.getElementById("rvSendBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Enviando..."; }
@@ -5018,7 +5214,7 @@ function renderReviewsList() {
     .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
   let h = "";
   if (!st.count) {
-    h = "<div class='rv-empty'>Todavia no hay reseñas. ¡Se el primero en calificar!</div>";
+    h = "<div class='rv-empty'>Todavía no hay reseñas. ¡Sé el primero en calificar!</div>";
   } else {
     let rows = "";
     for (let n = 5; n >= 1; n--) {
