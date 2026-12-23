@@ -3164,12 +3164,18 @@ function shareQuoteWhatsApp(){
 
 
 // ── EXPORTAR / IMPORTAR INVENTARIO ──────────────────────────────
+// Todas las imágenes del producto (las base64 antiguas no caben en una celda)
+function imgsProducto(p){
+  var l=(p.images&&p.images.length)?p.images:[p.imgUrl||p.img];
+  return l.filter(function(s){return s&&s.indexOf("data:")!==0;});
+}
+
 function exportInventoryCSV(){
   if(!products.length){toast("No hay productos para exportar","error");return;}
   var q=(document.getElementById("adminSearch")?.value||"").toLowerCase().trim();
   var lista=q?products.filter(function(p){return p.name.toLowerCase().includes(q)||(p.sku||"").toLowerCase().includes(q);}):products;
   if(!lista.length){toast("No hay productos que coincidan con la búsqueda","error");return;}
-  var headers=["sku","nombre","precio","costo","precio_oferta","precio_media_docena","precio_docena","precio_fardo","unidades_fardo","precio_mayor","unidades_mayor","stock","descripcion","imgUrl","Categoría"];
+  var headers=["sku","nombre","precio","costo","precio_oferta","precio_media_docena","precio_docena","precio_fardo","unidades_fardo","precio_mayor","unidades_mayor","stock","descripcion","imgUrl","imagenes","Categoría"];
   var rows=lista.map(function(p){
     return [
       fCSV(p.sku||""),
@@ -3185,7 +3191,8 @@ function exportInventoryCSV(){
       (p.unidades_mayor||0)>0?p.unidades_mayor:0,
       p.stock||0,
       fCSV(p.desc||""),
-      fCSV(p.imgUrl||""),
+      fCSV(imgsProducto(p)[0]||""),
+      fCSV(imgsProducto(p).join(" | ")),
       fCSV(p.categoria||"")
     ].join(",");
   });
@@ -3206,17 +3213,34 @@ function fCSV(v){
   return v;
 }
 
+// Divide el CSV en filas sin cortar los campos entre comillas que tienen varias líneas
+function splitCSVLines(t){
+  var out=[],cur="",inQ=false,start=true;
+  for(var i=0;i<t.length;i++){
+    var ch=t[i];
+    if(inQ){
+      if(ch==='"'){if(t[i+1]==='"'){cur+='""';i++;continue;}inQ=false;}
+    }else if(ch==='"'&&start){inQ=true;}
+    else if(ch==="\n"){out.push(cur);cur="";start=true;continue;}
+    cur+=ch;
+    start=!inQ&&(ch===","||ch===";");
+  }
+  out.push(cur);
+  return out.filter(function(l){return l.trim();});
+}
+
 function importInventoryCSV(e){
   var file=e.target.files[0]; if(!file)return;
   var reader=new FileReader();
   reader.onload=function(ev){
     try{
-      var lines=ev.target.result.replace(/\r/g,"").split("\n").filter(function(l){return l.trim();});
+      var lines=splitCSVLines(ev.target.result.replace(/\r/g,""));
       if(lines.length<2){toast("Archivo vacio o sin datos","error");return;}
       function normH(s){return s.toLowerCase().trim()
         .replace(/á/g,"a").replace(/é/g,"e").replace(/í/g,"i")
         .replace(/ó/g,"o").replace(/ú/g,"u").replace(/ü/g,"u").replace(/ñ/g,"n");}
-      var header=parseCSVRow(lines[0]).map(function(h){return normH(h.replace(/^﻿/,""));});
+      var _sep=(lines[0].split(";").length>lines[0].split(",").length)?";":",";
+      var header=parseCSVRow(lines[0],_sep).map(function(h){return normH(h.replace(/^﻿/,""));});
       function gi(keys){for(var k=0;k<keys.length;k++){var i=header.indexOf(normH(keys[k]));if(i>=0)return i;}return -1;}
       var idx={
         id:header.indexOf("id"),
@@ -3234,12 +3258,13 @@ function importInventoryCSV(e){
         stock:header.indexOf("stock"),
         desc:gi(["descripcion","desc"]),
         imgUrl:gi(["imgurl","img_url","imagen"]),
+        imagenes:gi(["imagenes","images"]),
         categoria:gi(["categoria","categoría","category"])
       };
       if(idx.name<0||idx.price<0){toast("El CSV necesita columnas: nombre y precio","error");return;}
       var added=0,updated=0;
       for(var i=1;i<lines.length;i++){
-        var cols=parseCSVRow(lines[i]);
+        var cols=parseCSVRow(lines[i],_sep);
         if(!cols.length||!cols[idx.name])continue;
         var name=cols[idx.name].trim();
         var price=parseFloat(cols[idx.price])||0;
@@ -3248,6 +3273,8 @@ function importInventoryCSV(e){
         var sku=idx.sku>=0?cols[idx.sku]||"":"";
         var desc=idx.desc>=0?cols[idx.desc]||"":"";
         var imgUrl=idx.imgUrl>=0?cols[idx.imgUrl]||"":"";
+        var imgs=idx.imagenes>=0?String(cols[idx.imagenes]||"").split("|").map(function(u){return u.trim();}).filter(Boolean):[];
+        if(imgs.length) imgUrl=imgs[0];
         var categoria=idx.categoria>=0?cols[idx.categoria]||"":"";
         var precio_oferta=idx.precio_oferta>=0?parseFloat(cols[idx.precio_oferta])||0:0;
         var precio_media_docena=idx.precio_media_docena>=0?parseFloat(cols[idx.precio_media_docena])||0:0;
@@ -3262,6 +3289,7 @@ function importInventoryCSV(e){
           : products.find(function(p){return p.name.toLowerCase().trim()===name.toLowerCase().trim();});
         if(ex){Object.assign(ex,{sku:sku,name:name,price:price,cost:cost,stock:stock,desc:desc,imgUrl:imgUrl||ex.imgUrl||"",categoria:categoria,precio_oferta:precio_oferta,precio_media_docena:precio_media_docena,precio_docena:precio_docena,precio_fardo:precio_fardo,unidades_fardo:unidades_fardo,precio_mayor:precio_mayor,unidades_mayor:unidades_mayor,precio_mayoristas:precio_mayoristas});updated++;}
         else{products.push({id:nextId(),sku:sku,name:name,price:price,cost:cost,stock:stock,desc:desc,img:"",imgUrl:imgUrl,categoria:categoria,precio_oferta:precio_oferta,precio_media_docena:precio_media_docena,precio_docena:precio_docena,precio_fardo:precio_fardo,unidades_fardo:unidades_fardo,precio_mayor:precio_mayor,unidades_mayor:unidades_mayor,precio_mayoristas:precio_mayoristas});added++;}
+        if(imgs.length){var prod=ex||products[products.length-1];prod.images=imgs;prod.imgUrl=imgs[0];prod.img="";}
       }
       sortProductsAZ(); saveProducts();renderAdminProducts();populateInventorySelect();renderShop();
       toast("Importado: "+added+" nuevos, "+updated+" actualizados","success");
@@ -3272,13 +3300,14 @@ function importInventoryCSV(e){
   try{ reader.readAsText(file,"UTF-8"); }catch(e){ reader.readAsText(file,"ISO-8859-1"); }
 }
 
-function parseCSVRow(line){
+function parseCSVRow(line,sep){
+  sep=sep||",";
   var result=[],cur="",inQ=false;
   for(var i=0;i<line.length;i++){
     var ch=line[i];
     if(ch==='"'&&inQ&&line[i+1]==='"'){cur+='"';i++;}
     else if(ch==='"'){inQ=!inQ;}
-    else if(ch===','&&!inQ){result.push(cur);cur="";}
+    else if(ch===sep&&!inQ){result.push(cur);cur="";}
     else{cur+=ch;}
   }
   result.push(cur);
