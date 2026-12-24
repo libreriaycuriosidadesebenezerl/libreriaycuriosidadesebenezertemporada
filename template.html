@@ -1229,6 +1229,16 @@ h1, h2, h3, h4, .section-title, .nav-logo { font-family: "Crimson Pro", serif; }
 #pdFardoInfo2{--tm:var(--lb-fardo,#16a34a);--tmt:var(--lb-fardo-t,#fff)}
 #pdExtraInfo2{--tm:var(--lb-mayor,#dc2626);--tmt:var(--lb-mayor-t,#fff)}
 html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-save,html.grad-mode .checkout-btn,html.grad-mode .shop-price-btn.active,html.grad-mode .pd-btn-cart2{background-image:var(--gradient-primary)}
+
+/* Horizontal en pantallas bajas (celular girado) */
+@media (orientation: landscape) and (max-height: 500px) {
+  .modal { max-height: 94vh; max-height: 94dvh; padding: 1rem; }
+  .pd-main-img, #page-product img[style*="max-height:380px"] { max-height: 60vh !important; }
+  .hero { padding: 0.8rem 1rem; margin-bottom: 1rem; }
+  .hero h1 { font-size: 1.4rem !important; margin-bottom: 0.2rem; }
+  .hero p { font-size: 0.9rem !important; margin: 0; }
+  .checkout-items-summary { max-height: 35vh; }
+}
 </style>
   <!-- Favicon (logo pequeño en la pestaña) -->
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
