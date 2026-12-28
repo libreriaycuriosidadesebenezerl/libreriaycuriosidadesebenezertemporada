@@ -124,6 +124,31 @@ module.exports = async (req, res) => {
   const img = escapeHtml(ogImage);
   const url = escapeHtml(baseUrl + "/" + encodeURIComponent(slug));
 
+  // Datos de producto para Google (nombre, precio, existencia y fotos)
+  let seo = "";
+  if (producto) {
+    const fotos = [ogImage, ...(Array.isArray(producto.images) ? producto.images : [])]
+      .filter(u => typeof u === "string" && /^https?:\/\//i.test(u));
+    const ld = {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: producto.name,
+      image: [...new Set(fotos)],
+      description: ogDesc.slice(0, 300)
+    };
+    if (producto.sku) ld.sku = String(producto.sku);
+    const precio = parseFloat(producto.price);
+    if (precio > 0) ld.offers = {
+      "@type": "Offer",
+      url: baseUrl + "/" + encodeURIComponent(slug),
+      priceCurrency: "GTQ",
+      price: precio.toFixed(2),
+      availability: "https://schema.org/" + (Number(producto.stock) > 0 ? "InStock" : "OutOfStock")
+    };
+    seo = '<link rel="canonical" href="' + url + '">\n  <meta name="description" content="' + d + '">\n  <script type="application/ld+json">' +
+      JSON.stringify(ld).replace(/</g, "\\u003c") + "</script>";
+  }
+
   const ogBlock = `<!-- OG_META_START -->
   <meta property="og:title" content="${t}">
   <meta property="og:description" content="${d}">
@@ -135,6 +160,7 @@ module.exports = async (req, res) => {
   <meta name="twitter:title" content="${t}">
   <meta name="twitter:description" content="${d}">
   <meta name="twitter:image" content="${img}">
+  ${seo}
   <!-- OG_META_END -->`;
 
   let finalHtml = loadTemplate().replace(
