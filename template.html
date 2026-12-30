@@ -1239,6 +1239,7 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
   .hero p { font-size: 0.9rem !important; margin: 0; }
   .checkout-items-summary { max-height: 35vh; }
 }
+.od-btn.od-pdf { background: #111827; color: #fff; border: none; }
 </style>
   <!-- Favicon (logo pequeño en la pestaña) -->
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -1469,8 +1470,7 @@ html.grad-mode .add-cart-btn,html.grad-mode .btn-primary,html.grad-mode .btn-sav
     </div>
     <div id="quoteBody" style="overflow-x: auto;"></div>
     <div class="modal-footer" style="flex-direction:column;gap:1rem">
-      <button class="btn-save" onclick="printQuote()" style="width:100%; background: var(--dark);">Imprimir / Guardar PDF</button>
-      <button class="btn-save" onclick="shareQuoteWhatsApp()" style="width:100%;background:#10b981;box-shadow: 0 8px 20px rgba(16, 185, 129, 0.3);">Compartir por WhatsApp</button>
+      <button class="btn-save" onclick="shareQuoteWhatsApp()" style="width:100%;background:#10b981;box-shadow: 0 8px 20px rgba(16, 185, 129, 0.3);">Cotización</button>
       <button class="btn-cancel" onclick="document.getElementById('quoteModal').classList.remove('open')" style="width:100%">Cerrar</button>
     </div>
   </div>
@@ -5011,6 +5011,93 @@ function adminOrderMsg(o){
   m+="\nTotal: Q"+Number(o.total||0).toFixed(2);
   return m;
 }
+// ── PDF del pedido: hoja carta o ticket de 58 mm ──
+function _cargarJsPDF(){
+  if(window.jspdf) return Promise.resolve();
+  return new Promise(function(ok,fail){
+    var s=document.createElement("script");
+    s.src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+    s.onload=ok; s.onerror=function(){s.remove();fail();};
+    document.head.appendChild(s);
+  });
+}
+// La letra del PDF no tiene emojis: se quitan
+function _pdfTxt(t){return String(t==null?"":t).replace(/[–—]/g,"-").replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[^\x20-\x7E\xA0-\xFF\n]/g,"").trim();}
+function _armarPedidoPDF(o,tipo){
+  var J=window.jspdf.jsPDF, ticket=tipo==="ticket";
+  var c=o.customer||{}, q=function(n){return "Q"+(Number(n)||0).toFixed(2);};
+  function dibujar(doc,W,H){
+    var m=ticket?3:15, w=W-m*2, y=ticket?8:18, base=ticket?8:10;
+    function salto(h){ if(!ticket && y+h>H-m){doc.addPage();y=m+5;} }
+    function texto(t,op){
+      op=op||{}; var tam=op.tam||base, lh=tam*0.45;
+      doc.setFont("helvetica",op.neg?"bold":"normal"); doc.setFontSize(tam);
+      doc.splitTextToSize(_pdfTxt(t),w).forEach(function(l){
+        salto(lh); doc.text(l,op.centro?W/2:(op.der?W-m:m),y,{align:op.centro?"center":(op.der?"right":"left")}); y+=lh;
+      });
+    }
+    function linea(){salto(4);doc.setLineWidth(0.2);doc.line(m,y-1,W-m,y-1);y+=3;}
+    texto((typeof storeSettings!=="undefined"&&storeSettings.name)||"Tienda",{tam:ticket?11:16,neg:true,centro:true});
+    y+=1; texto("Pedido #"+o.id,{tam:ticket?10:13,neg:true,centro:true});
+    texto(new Date(o.date).toLocaleString("es-GT"),{centro:true});
+    y+=1; linea();
+    texto("Cliente: "+(c.name||""),{neg:true});
+    if(c.contact) texto("Contacto: "+c.contact);
+    var lugar=[c.address,c.mun,c.dept].filter(Boolean).join(", ");
+    if(lugar) texto("Dirección: "+lugar);
+    if(o.payment) texto("Pago: "+o.payment.label);
+    if(o.pickupStore) texto("Recoge en: "+o.pickupStore.nombre+" - "+(o.pickupStore.direccion||""));
+    if(c.notes) texto("Notas: "+c.notes);
+    if(o.trackingGuia) texto("Guía: "+o.trackingGuia);
+    texto("Estado: "+(o.status||""));
+    y+=1; linea();
+    var items=o.items||[];
+    function codigo(it){var p=(typeof products!=="undefined")&&products.find(function(x){return x.id===it.id;});return it.sku||(p&&p.sku)||"";}
+    if(ticket){
+      items.forEach(function(it){
+        var cod=codigo(it);
+        texto(it.name+(cod?" ("+cod+")":""));
+        var yy=y; texto(it.qty+" x "+q(it.price)); var fin=y; y=yy; texto(q(it.price*it.qty),{der:true}); y=fin+1;
+      });
+    }else{
+      var xCod=m, xNom=m+28, xCant=W-m-55, xPre=W-m-28, xSub=W-m;
+      var cab=function(){doc.setFont("helvetica","bold");doc.setFontSize(base);
+        doc.text("Código",xCod,y);doc.text("Producto",xNom,y);doc.text("Cant.",xCant,y,{align:"right"});
+        doc.text("Precio",xPre,y,{align:"right"});doc.text("Subtotal",xSub,y,{align:"right"});y+=2;doc.line(m,y,W-m,y);y+=5;};
+      cab();
+      items.forEach(function(it){
+        doc.setFont("helvetica","normal");doc.setFontSize(base);
+        var nom=doc.splitTextToSize(_pdfTxt(it.name),xCant-xNom-12);
+        var cod=doc.splitTextToSize(_pdfTxt(codigo(it)),xNom-xCod-2);
+        var alto=Math.max(nom.length,cod.length,1)*4.5+2;
+        if(y+alto>H-m){doc.addPage();y=m+5;cab();doc.setFont("helvetica","normal");}
+        nom.forEach(function(l,i){doc.text(l,xNom,y+i*4.5);});
+        cod.forEach(function(l,i){doc.text(l,xCod,y+i*4.5);});
+        doc.text(String(it.qty),xCant,y,{align:"right"});
+        doc.text(q(it.price),xPre,y,{align:"right"});
+        doc.text(q(it.price*it.qty),xSub,y,{align:"right"});
+        y+=alto;
+      });
+    }
+    linea();
+    texto("Subtotal: "+q(o.subtotal),{der:true});
+    texto("Envío: "+q(o.shipping),{der:true});
+    y+=1; texto("TOTAL: "+q(o.total),{der:true,neg:true,tam:ticket?11:13});
+    y+=4; texto("¡Gracias por su compra!",{centro:true});
+    return y;
+  }
+  if(!ticket){var d=new J({unit:"mm",format:"letter"});dibujar(d,215.9,279.4);return d;}
+  // El ticket mide primero el contenido para que el papel tenga el largo justo
+  var alto=Math.max(90,Math.ceil(dibujar(new J({unit:"mm",format:[58,3000]}),58,3000))+6);
+  var t=new J({unit:"mm",format:[58,alto]});dibujar(t,58,alto);return t;
+}
+async function descargarPedidoPDF(id,tipo){
+  var o=orders.find(function(x){return x.id===id;});
+  if(!o) return;
+  try{ await _cargarJsPDF(); }catch(e){ toast("No se pudo crear el PDF. Revisa tu internet","error"); return; }
+  _armarPedidoPDF(o,tipo).save("Pedido-"+o.id+(tipo==="ticket"?"-ticket":"-hoja")+".pdf");
+}
+
 function adminOrderDetailRow(o){
   const c=o.customer||{}, contact=String(c.contact||"").trim();
   const rows=(o.items||[]).map(function(it){
@@ -5025,7 +5112,8 @@ function adminOrderDetailRow(o){
   info+="Subtotal Q"+Number(o.subtotal||0).toFixed(2)+" · Envío Q"+Number(o.shipping||0).toFixed(2)+" · <strong>Total Q"+Number(o.total||0).toFixed(2)+"</strong>";
   const voucher=o.comprobante?"<div class='od-voucher'><strong>🧾 Comprobante de pago:</strong><br><a href='"+_ordEsc(o.comprobante)+"' target='_blank' rel='noopener'><img src='"+_ordEsc(o.comprobante)+"' alt='Comprobante'></a></div>"
     :((o.payment&&(o.payment.key==="deposit"||o.payment.key==="transfer"))?"<div class='od-info'>🧾 Comprobante: aún no lo ha enviado</div>":"");
-  let acts="";
+  let acts="<button type='button' class='od-btn od-pdf' onclick='descargarPedidoPDF("+o.id+",\"hoja\")'>📄 PDF hoja</button>"+
+    "<button type='button' class='od-btn od-pdf' onclick='descargarPedidoPDF("+o.id+",\"ticket\")'>🧾 PDF ticket</button>";
   if(contact.indexOf("@")!==-1){
     acts+="<a class='od-btn od-mail' href='mailto:"+_ordEsc(contact)+"?subject="+encodeURIComponent("Tu pedido #"+o.id+" - "+(storeSettings.name||""))+"&body="+encodeURIComponent(adminOrderMsg(o))+"'>✉️ Correo</a>";
   } else if(contact.replace(/[^0-9]/g,"").length>=8){
