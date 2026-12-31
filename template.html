@@ -86,6 +86,23 @@ async function _fbSignOut() {
 window._fbSignOut = _fbSignOut;
 
 // ── Exponer funciones al scope global ─────────────────────────
+// Seguridad: los pedidos los escribe el público, así que se neutraliza todo lo que pueda ser código
+function _limpio(v){
+  if(typeof v==="string"){
+    if(/^\s*(javascript|vbscript|data:text)/i.test(v)) return "";
+    return v.replace(/</g,"‹").replace(/>/g,"›").replace(/"/g,"”").replace(/'/g,"’");
+  }
+  if(Array.isArray(v)) return v.map(_limpio);
+  if(v&&typeof v==="object"){var o={};Object.keys(v).forEach(function(k){o[k]=k==="_key"?v[k]:_limpio(v[k]);});return o;}
+  return v;
+}
+function _limpiarPedido(p){
+  if(!p||typeof p!=="object") return p;
+  var o=_limpio(p);
+  ["id","total","subtotal","shipping"].forEach(function(k){if(k in o) o[k]=Number(o[k])||0;});
+  return o;
+}
+
 window._fb = {
   ready: () => fbReady,
 
@@ -109,7 +126,7 @@ window._fb = {
     onValue(ref(db, "orders"), snap => {
       const data = snap.val();
       if (data) {
-        const arr = Object.entries(data).map(([k, v]) => ({ _key: k, ...v }));
+        const arr = Object.entries(data).map(([k, v]) => _limpiarPedido({ ...v, _key: k }));
         cb(arr);
       } else {
         cb([]);
@@ -196,7 +213,7 @@ window._fb = {
       try {
         await set(ref(db, "sellerOrders/" + order.sellerCode + "/" + newRef.key), {
           id: order.id, date: order.date, status: order.status, subtotal: order.subtotal || 0, total: order.total,
-          customer: { name: (order.customer && order.customer.name) || "", dept: (order.customer && order.customer.dept) || "", mun: (order.customer && order.customer.mun) || "" },
+          customer: { name: (order.customer && order.customer.name) || "", dept: (order.customer && order.customer.dept) || "", mun: (order.customer && order.customer.mun) || "", aldea: (order.customer && order.customer.aldea) || "" },
           items: (order.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
           trackingGuia: "", trackingNote: ""
         });
@@ -263,7 +280,7 @@ window._fb = {
   getTracking: async (id) => {
     if (!fbReady) return null;
     const snap = await get(ref(db, "tracking/" + id));
-    return snap.val();
+    return _limpiarPedido(snap.val());
   },
   // Administrador: sincroniza seguimiento público, cuentas de clientes y contador de pedidos
   syncOrderMirrors: async (arr) => {
@@ -283,7 +300,7 @@ window._fb = {
       if (o.sellerCode) {
         up["sellerOrders/" + o.sellerCode + "/" + o._key] = {
           id: o.id, date: o.date, status: o.status, subtotal: o.subtotal || 0, total: o.total,
-          customer: { name: (o.customer && o.customer.name) || "", dept: (o.customer && o.customer.dept) || "", mun: (o.customer && o.customer.mun) || "" },
+          customer: { name: (o.customer && o.customer.name) || "", dept: (o.customer && o.customer.dept) || "", mun: (o.customer && o.customer.mun) || "", aldea: (o.customer && o.customer.aldea) || "" },
           items: (o.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
           trackingGuia: o.trackingGuia || "", trackingNote: o.trackingNote || ""
         };
@@ -373,7 +390,7 @@ window._fb = {
     if (!fbReady) return [];
     const snap = await get(ref(db, "customers/" + uid + "/orders"));
     const d = snap.val();
-    return d ? Object.entries(d).map(([k,v])=>({_key:k,...v})) : [];
+    return d ? Object.entries(d).map(([k,v])=>_limpiarPedido({...v,_key:k})) : [];
   },
   linkOrderToCustomer: async (orderKey, uid, order) => {
     if (!fbReady || !orderKey) return;
@@ -2439,7 +2456,7 @@ async function placeOrder(){
   const order={id:_oid,date:new Date().toISOString(),status:"Pendiente",subtotal,shipping,total,
     payment:{key:selectedPayment.key,label:selectedPayment.label,icon:selectedPayment.icon},
     pickupStore:pickupStore?{id:pickupStore.id,nombre:pickupStore.nombre,direccion:pickupStore.direccion}:null,
-    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,address,notes},items,mayoreoTipo:mayoreoTipo||null,sellerCode:(window.getSellerCode&&window.getSellerCode())||null};
+    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,aldea,address,notes},items,mayoreoTipo:mayoreoTipo||null,sellerCode:(window.getSellerCode&&window.getSellerCode())||null};
   if(typeof _client!=="undefined" && _client) order.customerUid=_client.uid;
   orders.push(order);
   localStorage.setItem("lx_orders",JSON.stringify(orders));
@@ -2447,7 +2464,7 @@ async function placeOrder(){
   const wa=storeSettings.waNumber;
   if(wa){
     const tipoLabel=PRECIO_TIPOS[mayoreoTipo||"publico"]?.label||"Público";
-    let msg="Nuevo Pedido #"+order.id+"\n"+name+" | "+contact+"\n"+dept+", "+mun+(address?" - "+address:"")+"\n";
+    let msg="Nuevo Pedido #"+order.id+"\n"+name+" | "+contact+"\n"+dept+", "+mun+(aldea?", "+aldea:"")+(address?" - "+address:"")+"\n";
     if(mayoreoMode&&mayoreoTipo&&mayoreoTipo!=="publico") msg+="Precio "+tipoLabel+"\n";
     msg+="Pago: "+selectedPayment.icon+" "+selectedPayment.label+"\n";
     if(pickupStore) msg+=(selectedPayment.key==="pickup"?"🏬 Sucursal de recogida: ":"🏪 Tienda de recogida: ")+pickupStore.nombre+" — "+pickupStore.direccion+"\n";
@@ -2968,7 +2985,7 @@ function renderAdminOrders(){
     const nota=o.trackingNote||"";
     const url=o.trackingUrl||"";
     return "<tr><td>#"+o.id+"</td><td>"+d+"</td><td><strong>"+o.customer.name+"</strong><br><small>"+o.customer.contact+"</small></td>"+
-      "<td>"+o.customer.dept+"<br><small>"+o.customer.mun+"</small></td>"+
+      "<td>"+o.customer.dept+"<br><small>"+o.customer.mun+"</small>"+(o.customer.aldea?"<br><small><strong>"+o.customer.aldea+"</strong></small>":"")+"</td>"+
       "<td style='font-size:0.85rem;white-space:nowrap'>"+payLabel+"</td>"+
       "<td><strong>Q"+o.total.toFixed(2)+"</strong></td>"+
       "<td style='min-width:220px'>"+
@@ -5043,7 +5060,7 @@ function _armarPedidoPDF(o,tipo){
     y+=1; linea();
     texto("Cliente: "+(c.name||""),{neg:true});
     if(c.contact) texto("Contacto: "+c.contact);
-    var lugar=[c.address,c.mun,c.dept].filter(Boolean).join(", ");
+    var lugar=[c.address,c.aldea,c.mun,c.dept].filter(Boolean).join(", ");
     if(lugar) texto("Dirección: "+lugar);
     if(o.payment) texto("Pago: "+o.payment.label);
     if(o.pickupStore) texto("Recoge en: "+o.pickupStore.nombre+" - "+(o.pickupStore.direccion||""));
