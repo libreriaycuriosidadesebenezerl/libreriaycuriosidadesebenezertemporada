@@ -1,1 +1,28 @@
+# Publica este repositorio en Cloudflare Pages (direccion .pages.dev)
+name: Publicar en Cloudflare Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Construir
+        run: CF_PAGES=1 node cloudflare-build.js
+      - name: Publicar
+        env:
+          NOMBRE: ${{ vars.PAGES_NAME || github.event.repository.name }}
+        run: |
+          P=$(echo "$NOMBRE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-58 | sed -E 's/^-+|-+$//g')
+          echo "Proyecto: $P"
+          npx --yes wrangler@4 pages project create "$P" --production-branch main || echo "El proyecto ya existe"
+          npx --yes wrangler@4 pages deploy dist --project-name "$P" --branch main
